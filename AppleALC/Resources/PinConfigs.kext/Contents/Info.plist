@@ -11115,6 +11115,24 @@
 				<dict>
 					<key>AFGLowPowerState</key>
 					<data>AwAAAA==</data>
+					<key>CodecID</key>
+					<integer>283902550</integer>
+					<key>Comment</key>
+					<string>MSI Modern 14 C12MO (MS-14J1) - Realtek ALC256 - speaker 0x14 (OUT/EAPD), HP jack 0x21 (OUT HP, unsol tag 0x01), headset mic 0x19 (IN VREF_80, unsol tag 0x02), 0x12 not connected</string>
+					<key>ConfigData</key>
+					<data>AUccEAFHHQEBRx4XAUcfkAFHB0ABRwwCAhccIAIXHUACFx4hAhcfAwIXB8ACFwwCAhcIgQGXHDABlx2QAZceoQGXHwMBlwckAZcIggEnHAABJx0AASceAAEnH0ABJwcA</data>
+					<key>FuncGroup</key>
+					<integer>1</integer>
+					<key>LayoutID</key>
+					<integer>200</integer>
+					<key>WakeConfigData</key>
+					<data>AUcMAgIXDAICFwiBAZcHJAGXCII=</data>
+					<key>WakeVerbReinit</key>
+					<true/>
+				</dict>
+				<dict>
+					<key>AFGLowPowerState</key>
+					<data>AwAAAA==</data>
 					<key>Codec</key>
 					<string>ALC269 for Infinix XBOOK B15 by kodeaqua</string>
 					<key>CodecID</key>

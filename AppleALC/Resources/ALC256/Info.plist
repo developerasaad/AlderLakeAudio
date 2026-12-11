@@ -276,6 +276,14 @@
 				<key>Path</key>
 				<string>layout41.xml.zlib</string>
 			</dict>
+			<dict>
+				<key>Comment</key>
+				<string>MSI Modern 14 C12MO (MS-14J1) - Realtek ALC256 - speaker 0x14, HP jack 0x21, headset mic 0x19 (VREF_80), 0x12 not connected</string>
+				<key>Id</key>
+				<integer>200</integer>
+				<key>Path</key>
+				<string>layout200.xml.zlib</string>
+			</dict>
 		</array>
 		<key>Platforms</key>
 		<array>
@@ -542,6 +550,14 @@
 				<integer>41</integer>
 				<key>Path</key>
 				<string>Platforms41.xml.zlib</string>
+			</dict>
+			<dict>
+				<key>Comment</key>
+				<string>MSI Modern 14 C12MO (MS-14J1) - Realtek ALC256 - speaker 0x14, HP jack 0x21, headset mic 0x19 (VREF_80), 0x12 not connected</string>
+				<key>Id</key>
+				<integer>200</integer>
+				<key>Path</key>
+				<string>Platforms200.xml.zlib</string>
 			</dict>
 		</array>
 	</dict>
