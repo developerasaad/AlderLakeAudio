@@ -1,11 +1,19 @@
 #include "TGLDmic.hpp"
 #include "Regs.hpp"
 #include "EnhancedChecks.hpp"
+#include "MsiDmicProfile.hpp"
 #include "TGLDmicShared.h"
 #include <IOKit/IOLib.h>
 #include <libkern/version.h>
 
 extern "C" const unsigned int kSofAdlRiSize;
+
+// One-profile rule (Requirement 7.3): the Acer and MSI gates key on mutually
+// exclusive subsystem words, so a single configRead32(0x2C) can satisfy at most
+// one of adlBootCandidate / msiBootCandidate. Lock that invariant at compile
+// time. See EnhancedChecks.hpp Enhanced::atMostOneProfile and tools/msi_gate.py.
+static_assert(0x16161025u != 0x13FE1462u,
+              "Acer and MSI PCI subsystem words must be distinct for the one-profile rule");
 
 #define super IOService
 OSDefineMetaClassAndStructors(TGLDmic, IOService)
@@ -89,6 +97,130 @@ const char *TGLDmic::platformName() const {
         case kPlatformAlderLake: return "Alder Lake (cAVS 2.5 candidate, PCI-only)";
         default: return "Unknown";
     }
+}
+
+// ---- MSI profile hardware gate (task 8.3, Requirements 7.1, 7.3, 7.4, 7.5) ----
+// The canonical predicate is tools/msi_gate.py; the pure checks live in
+// EnhancedChecks.hpp (Enhanced::msiBootCandidate / msiNhltEp0Match). This file
+// only reads the hardware identity and the NHLT and feeds those pure checks.
+
+// A 16-bit id read from an IORegistry property (OSData little-endian, or OSNumber).
+// This is the registry-REPORTED id, which OpenCore DeviceProperties injection can
+// spoof; the hardware-read id comes from configRead32 (physical PCI config space).
+// Requirement 7.5 records both so a spoof is visible, never silently trusted.
+static uint32_t registryId16(IOService *p, const char *key) {
+    OSObject *o = p ? p->getProperty(key) : nullptr;
+    if (auto d = OSDynamicCast(OSData, o)) {
+        uint32_t v = 0; unsigned n = d->getLength();
+        if (n > 4) n = 4;
+        if (const void *b = d->getBytesNoCopy()) memcpy(&v, b, n);  // little-endian
+        return v & 0xFFFFu;
+    }
+    if (auto num = OSDynamicCast(OSNumber, o)) return (uint32_t)(num->unsigned32BitValue() & 0xFFFFu);
+    return 0xFFFFu;   // absent / unknown
+}
+
+// Parse an NHLT ACPI blob using the exact field layout of tools/nhlt.py
+// (struct nhlt_endpoint "<IBBHHHIBBB">, struct wav_fmt_ext 40 bytes) and return
+// true iff it carries a PDM capture endpoint matching the MSI EP0 identity
+// (Enhanced::msiNhltEp0Match). Fully bounds-checked: every field is validated
+// against both the table end and the endpoint end before it is read.
+static bool nhltHasMsiEp0(const uint8_t *d, uint32_t n) {
+    if (!d || n < 37u) return false;                   // 36-byte ACPI header + endpoint_count
+    uint32_t declared = 0; memcpy(&declared, d + 4, 4); // acpi_table_header.length
+    if (declared != n) return false;
+    uint8_t count = d[36];
+    uint32_t off = 37u;
+    for (uint8_t i = 0; i < count; i++) {
+        if (off + 19u > n) return false;               // nhlt_endpoint fixed prefix
+        uint32_t epLen = 0; memcpy(&epLen, d + off, 4);
+        if (epLen < 19u || (uint64_t)off + epLen > n) return false;
+        uint32_t epEnd = off + epLen;
+        uint8_t  linkType  = d[off + 4];
+        uint16_t vendorId = 0; memcpy(&vendorId, d + off + 6, 2);
+        uint16_t deviceId = 0; memcpy(&deviceId, d + off + 8, 2);
+        uint8_t  direction = d[off + 17];
+        uint32_t p = off + 19u;
+        if (p + 4u > epEnd) return false;              // endpoint caps size
+        uint32_t capSize = 0; memcpy(&capSize, d + p, 4); p += 4u;
+        if ((uint64_t)p + capSize > epEnd) return false; p += capSize;
+        if (p + 1u > epEnd) return false;              // formats count
+        uint8_t fmtCount = d[p]; p += 1u;
+        for (uint8_t j = 0; j < fmtCount; j++) {
+            if (p + 40u > epEnd) return false;         // wav_fmt_ext (18 + 22)
+            uint16_t channels = 0; memcpy(&channels, d + p + 2, 2);
+            uint32_t sps = 0; memcpy(&sps, d + p + 4, 4);
+            uint32_t cfgAt = p + 40u;
+            if (cfgAt + 4u > epEnd) return false;      // format config size
+            uint32_t cfgSize = 0; memcpy(&cfgSize, d + cfgAt, 4);
+            uint32_t next = cfgAt + 4u + cfgSize;
+            if ((uint64_t)next > epEnd) return false;
+            if (Enhanced::msiNhltEp0Match(linkType, vendorId, deviceId, direction, channels, sps))
+                return true;
+            p = next;
+        }
+        off = epEnd;
+    }
+    return false;
+}
+
+// Best-effort NHLT acquisition: look for an "NHLT" data property on the PCI
+// device and its ancestors (e.g. its ACPI companion / HDAS node). The NHLT ACPI
+// table identity on the MSI board must be confirmed on hardware (task 15); the
+// parse + match above mirror tools/nhlt.py exactly. If no NHLT is found the MSI
+// gate cannot pass, so the driver stays an observer (Requirement 7.4).
+static OSData *findNhlt(IOService *start) {
+    static const char *keys[] = { "NHLT", "nhlt" };
+    for (IOService *s = start; s; s = s->getProvider())
+        for (auto k : keys)
+            if (auto blob = OSDynamicCast(OSData, s->getProperty(k))) return blob;
+    return nullptr;
+}
+
+bool TGLDmic::matchMsiProfile() {
+    if (!pci) return false;
+
+    // --- HARDWARE-READ identity (physical PCI config space) -----------------
+    uint32_t hwVendorDevice = pciId;                   // configRead32(0x00)
+    uint32_t hwSubsystem    = pci->configRead32(0x2C); // (subDevice << 16) | subVendor
+
+    // --- IORegistry-REPORTED identity (may be spoofed by DeviceProperties) --
+    IOService *prov = pci;
+    uint32_t regVendor  = registryId16(prov, "vendor-id");
+    uint32_t regDevice  = registryId16(prov, "device-id");
+    uint32_t regSubVen  = registryId16(prov, "subsystem-vendor-id");
+    uint32_t regSubDev  = registryId16(prov, "subsystem-id");
+    uint32_t regVendorDevice = (regDevice << 16) | regVendor;   // same packing as hw word
+    uint32_t regSubsystem    = (regSubDev << 16) | regSubVen;
+
+    // Record BOTH identities (Requirement 7.5).
+    setProperty("HwPciVendorDeviceId", hwVendorDevice, 32);
+    setProperty("HwPciSubsystemId", hwSubsystem, 32);
+    setProperty("RegistryPciVendorDeviceId", regVendorDevice, 32);
+    setProperty("RegistryPciSubsystemId", regSubsystem, 32);
+    setProperty("PciIdentitySpoofed", hwVendorDevice != regVendorDevice || hwSubsystem != regSubsystem);
+
+    // --- MSI PCI/subsystem/firmware gate (canonical: tools/msi_gate.py) -----
+    bool msiOptedIn = bootArg("-tgldmicmsiboot") || bootArg("-tgldmicmsicap") || bootArg("-tgldmicmsisvc");
+    bool msiPci = Enhanced::msiBootCandidate(hwVendorDevice, hwSubsystem, kSofAdlRiSize, msiOptedIn);
+
+    // --- NHLT PDM endpoint identity (Requirement 7.1) -----------------------
+    msiNhltMatch = false;
+    OSData *nhlt = findNhlt(pci);
+    if (nhlt) msiNhltMatch = nhltHasMsiEp0((const uint8_t *)nhlt->getBytesNoCopy(), nhlt->getLength());
+    setProperty("NhltPresent", nhlt != nullptr);
+    setProperty("NhltMsiEp0Match", msiNhltMatch);
+
+    // Full MSI gate = PCI/subsystem/firmware AND NHLT EP0 (mirrors is_msi_full).
+    msiCandidate = msiPci && msiNhltMatch;
+
+    // One-profile rule (Requirement 7.3): Acer and MSI are mutually exclusive.
+    if (msiCandidate && adlBootOnly) {
+        LOG("MSI/Acer gate conflict (subsystem 0x%08x) - refusing both profiles", hwSubsystem);
+        msiCandidate = false;
+        return false;
+    }
+    return msiCandidate;
 }
 
 IOService *TGLDmic::probe(IOService *provider, SInt32 *score) {
@@ -241,8 +373,34 @@ bool TGLDmic::start(IOService *provider) {
         setProperty("CaptureSampleRate", 48000ULL, 32);
         setProperty("FirmwareCandidate", "sof-adl.ri");
         setProperty("FirmwareCandidateBytes", kSofAdlRiSize, 32);
+
+        // MSI Modern 14 C12MO profile (task 8.3). Evaluate the MSI gate beside
+        // the unchanged Acer gate, recording both PCI identities (Req 7.5). At
+        // most one profile matches (Req 7.3). A matched MSI board records its
+        // profile but stays an observer: the MSI IPC3 capture script is deferred
+        // to task 8.5, so NO DSP/HDA/firmware write happens here (Req 7.4).
+        matchMsiProfile();
+        setProperty("MsiProfileMatched", msiCandidate);
+        if (msiCandidate) {
+            setProperty("MsiProfile", "MSI Modern 14 C12MO / sof-adl.ri / 2ch 48k 16-bit");
+            setProperty("MsiCaptureChannels", (unsigned long long)MsiDmic::channels, 32);
+            setProperty("MsiCaptureSampleRate", (unsigned long long)MsiDmic::rate, 32);
+            setProperty("MsiCaptureBits", (unsigned long long)MsiDmic::bitsPerSample, 32);
+            setProperty("MsiHdaFormat", (unsigned long long)MsiDmic::hdaFormat, 32);
+            setProperty("MsiFirmwareCandidate", MsiDmic::firmwareName);
+            setProperty("MsiFirmwareBytes", (unsigned long long)MsiDmic::firmwareBytes, 32);
+            setProperty("MsiFirmwareSha256", MsiDmic::firmwareSha256);
+            setProperty("MsiCaptureReady", false);   // IPC3 pipeline pending task 8.5
+            LOG("MSI Modern 14 C12MO identity matched (subsystem 0x%08x, NHLT EP0 PDM 2ch/48k); "
+                "profile recorded, capture deferred to task 8.5 - observer only, no DSP/HDA writes",
+                pci->configRead32(0x2C));
+        }
+
         if (!adlBootOnly) {
-            LOG("Alder Lake: PCI-only observer; firmware and capture disabled");
+            // Neither Acer nor an activatable MSI capture profile: no DSP/HDA/
+            // firmware write. Report the (possibly unmatched) identity (Req 7.4).
+            LOG("Alder Lake: PCI-only observer; firmware and capture disabled%s",
+                msiCandidate ? " (MSI profile matched; capture pending task 8.5)" : "");
             return true;
         }
         LOG("Alder Lake: %s", adlService ? "experimental CoreAudio service, on-demand DSP" : adlCapture ? "one-shot stereo capture" : "boot-only experiment");
