@@ -127,6 +127,13 @@ private:
     bool corePowerUp();
     bool coreRun();
     void corePowerDown();
+    // Firmware integrity gate (task 8.4, Req 7.6/7.7/7.8): verify the firmware
+    // image SHA-256 equals the hash pinned for the selected profile before any
+    // DSP/HDA write. On mismatch it sets the failure state and returns false so
+    // the caller refuses to boot the DSP. `pinnedSha256` is a 64-char hex string.
+    bool verifyFirmwareIntegrity(const unsigned char *fw, size_t size,
+                                 size_t pinnedSize, const char *pinnedSha256,
+                                 const char *profile);
     bool bootDsp();
 
     // ---- Phase 3: DMIC capture test (only with -tgldmiccap, implies boot) ----

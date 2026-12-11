@@ -8,6 +8,8 @@
 #include "Regs.hpp"
 #include "EnhancedChecks.hpp"
 #include "AcerDmicProfile.hpp"
+#include "MsiDmicProfile.hpp"
+#include "Sha256.hpp"
 #include <IOKit/IOLib.h>
 
 extern "C" const unsigned char kSofTglRi[];
@@ -254,6 +256,48 @@ void TGLDmic::corePowerDown() {
     setNoSnoop(false);                  // DSP off: give the HDA driver its DEVC back
 }
 
+// Firmware integrity check (task 8.4, Requirements 7.6/7.7/7.8).
+// Verifies that the firmware image actually used (the full `size` bytes, before
+// the extended-manifest skip) has a SHA-256 equal to the hash pinned for the
+// selected hardware profile. IOKit has no libcrypto, so the digest is computed
+// with the embedded Sha256 routine over the in-kernel image bytes.
+//   * match    -> returns true; the caller loads the image UNMODIFIED (Req 7.8).
+//   * mismatch -> logs expected-vs-actual (hash and, if wrong, size), sets the
+//                 failure state via fail(), and returns false so the caller
+//                 refuses to boot the DSP and performs NO DSP/HDA write (Req 7.7).
+// The pinned hash/size come from the matched profile (e.g. MsiDmic::firmwareSha256),
+// never a global constant, so each profile gates on its own firmware identity.
+bool TGLDmic::verifyFirmwareIntegrity(const unsigned char *fw, size_t size,
+                                      size_t pinnedSize, const char *pinnedSha256,
+                                      const char *profile) {
+    if (!fw || !pinnedSha256) { fail("firmware integrity: no image/pin", 0); return false; }
+    // Size must match the pinned size exactly before hashing (a wrong size is
+    // already a mismatch; refuse without touching the DSP).
+    if (size != pinnedSize) {
+        LOG("boot: %s firmware integrity FAIL: size %zu != pinned %zu", profile, size, pinnedSize);
+        fail("firmware size mismatch", (uint32_t)size);
+        return false;
+    }
+    uint8_t digest[32];
+    Sha256::hash(reinterpret_cast<const uint8_t *>(fw), size, digest);
+    char got[65];
+    Sha256::toHex(digest, got);
+    if (!Sha256::equalsHex(digest, pinnedSha256)) {
+        LOG("boot: %s firmware integrity FAIL: SHA-256 mismatch", profile);
+        LOG("boot:   expected %s", pinnedSha256);
+        LOG("boot:   actual   %s", got);
+        setProperty("FirmwareIntegrity", "FAIL (SHA-256 mismatch)");
+        setProperty("FirmwareSha256Expected", pinnedSha256);
+        setProperty("FirmwareSha256Actual", got);
+        fail("firmware SHA-256 mismatch", 0);
+        return false;
+    }
+    LOG("boot: %s firmware integrity OK: SHA-256 %s (%zu bytes) matches pinned hash", profile, got, size);
+    setProperty("FirmwareIntegrity", "OK");
+    setProperty("FirmwareSha256Verified", got);
+    return true;
+}
+
 bool TGLDmic::bootDsp() {
     const bool adl = platformFamily == kPlatformAlderLake;
     // Only an explicitly authorized, exact PCI candidate may attempt the ADL ROM test.
@@ -308,6 +352,19 @@ bool TGLDmic::bootDsp() {
     if (skip >= fwTotalSize || (adl && (skip != 768 || w[0] != XMAN_MAGIC))) { fail("bad firmware manifest", (uint32_t)skip); return false; }
     size_t fwBytes = fwTotalSize - skip;
     LOG("boot: %s, %u bytes total, payload %zu bytes after %zu-byte ext manifest", fwName, fwTotalSize, fwBytes, skip);
+
+    // Firmware integrity (Req 7.6/7.7/7.8): before any DMA copy, DSP or HDA
+    // write, verify the whole firmware image SHA-256 equals the hash pinned for
+    // the selected profile. The MSI profile keys the check off its own pinned
+    // hash/size (MsiDmic::firmwareSha256 / firmwareBytes), not a global constant.
+    // On mismatch bootDsp refuses here: nothing has been written to the DSP/HDA
+    // and no DMA buffer has been allocated yet. The Acer firmware path is left
+    // exactly as it was (its existing size/manifest/ABI checks still apply).
+    if (adl && msiCandidate &&
+        !verifyFirmwareIntegrity(fwData, fwTotalSize, MsiDmic::firmwareBytes,
+                                 MsiDmic::firmwareSha256, "MSI")) {
+        return false;
+    }
 
     // Spare output stream: highest output descriptor (AppleHDA starts from output 0)
     uint32_t outIdx = numOut - 1, idx = numIn + outIdx, tag = outIdx + 1;
