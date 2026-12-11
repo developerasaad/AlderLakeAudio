@@ -382,10 +382,13 @@ bool TGLDmic::start(IOService *provider) {
         matchMsiProfile();
         setProperty("MsiProfileMatched", msiCandidate);
         if (msiCandidate) {
-            setProperty("MsiProfile", "MSI Modern 14 C12MO / sof-adl.ri / 2ch 48k 16-bit");
+            // PDM endpoint advertises 16-bit; the SOF IPC3 host pipeline widens
+            // to S32_LE (frameBytes 8) — task 8.5, evidence/dmic-params.md.
+            setProperty("MsiProfile", "MSI Modern 14 C12MO / sof-adl.ri / 2ch 48k (PDM 16-bit, host S32_LE)");
             setProperty("MsiCaptureChannels", (unsigned long long)MsiDmic::channels, 32);
             setProperty("MsiCaptureSampleRate", (unsigned long long)MsiDmic::rate, 32);
             setProperty("MsiCaptureBits", (unsigned long long)MsiDmic::bitsPerSample, 32);
+            setProperty("MsiCaptureFrameBytes", (unsigned long long)MsiDmic::frameBytes, 32);
             setProperty("MsiHdaFormat", (unsigned long long)MsiDmic::hdaFormat, 32);
             setProperty("MsiFirmwareCandidate", MsiDmic::firmwareName);
             setProperty("MsiFirmwareBytes", (unsigned long long)MsiDmic::firmwareBytes, 32);
