@@ -52,6 +52,13 @@ private:
     PlatformFamily platformFamily {kPlatformUnknown};
     uint32_t pciId {0};
     bool adlBootOnly {false}; // explicit experimental ROM test, never a capture profile
+    // MSI Modern 14 C12MO profile (task 8.3). msiCandidate = hardware PCI/subsystem
+    // + NHLT EP0 identity matched (Requirement 7.1); the IPC3 capture script is
+    // deferred to task 8.5, so a matched MSI board stays an observer (no DSP/HDA/
+    // firmware writes) today. Mutually exclusive with adlBootOnly (Requirement 7.3).
+    bool msiCandidate {false};
+    bool msiNhltMatch {false};
+    bool matchMsiProfile();   // evaluate the MSI gate; record dual identity (Req 7.5)
     bool loaderQuarantined {false};
     bool adlCapture {false};
     bool adlService {false};
