@@ -28,10 +28,10 @@ constexpr uint32_t PCI_PGCTL = 0x44, PCI_PGCTL_ADSPPGD = 1u << 2;
 constexpr uint32_t PCI_CGCTL = 0x48, PCI_CGCTL_ADSPDCGE = 1u << 1;
 constexpr uint32_t PCI_DEVC  = 0x78; constexpr uint16_t PCI_DEVC_NSNPEN = 1u << 11;
 constexpr uint32_t HDA_EM2 = 0x1030, EM2_L1SEN = 1u << 13;
-constexpr uint32_t SD_STS = 0x03, SD_STS_MASK = 0x1C;                // BCIS | FIFOE | DESE
 constexpr uint32_t SD_CTL_INT_MASK = 0x1C;                           // IOCE | FEIE | DEIE
-constexpr uint32_t SD_TAG_MASK = 0xFu << 20;
-constexpr uint16_t CL_FORMAT = 0x40;
+// Moved to FailureIsolation.hpp (task 10.4) with the descriptor sequences; values unchanged.
+static_assert(FailureIsolation::kSdSts == 0x03 && FailureIsolation::kSdStsMask == 0x1C &&
+              FailureIsolation::kLoaderFormat == 0x40, "stream STS / loader format constants");
 constexpr uint32_t ROM_IPC_CONTROL = 0x01000000, ROM_IPC_PURGE_FW = 0x00004000;
 constexpr uint32_t FSR_MASK = 0x00FFFFFF, FSR_INIT_DONE = 0x1, FSR_FW_ENTERED = 0x5;
 constexpr uint32_t CORE0 = 1;                                         // init_core_mask
@@ -84,27 +84,17 @@ bool TGLDmic::pollDsp(uint32_t off, uint32_t mask, uint32_t want, uint32_t timeo
 }
 
 void TGLDmic::gating(bool enable) {
+    // Register sequence: FailureIsolation::gatingOff / gatingRestore (host-tested).
+    // Task 10.2 (audit K11), all profiles: the restore puts back only the one
+    // bit this driver changed in each register, from a fresh read, so a change
+    // the HDA driver made to any other bit during the session is kept. A
+    // register that reads all-ones (function gone) is skipped.
+    HdaRegs r = regs();
     if (!enable) {
-        if (gatingOff) return;                    // already off: keep the original saved values
-        gatingOff = true;
-        savedCgctl = pci->configRead32(PCI_CGCTL);
-        savedPgctl = pci->configRead32(PCI_PGCTL);
-        savedEm2 = r32(HDA_EM2);
-        cfgWrite32(PCI_CGCTL, HdaAccess::clearBits(savedCgctl, PCI_CGCTL_ADSPDCGE));
-        w32(HDA_EM2, HdaAccess::clearBits(savedEm2, EM2_L1SEN));
-        cfgWrite32(PCI_PGCTL, HdaAccess::setBits(savedPgctl, PCI_PGCTL_ADSPPGD));
-        LOG("boot: clock/power gating off (CGCTL 0x%08x PGCTL 0x%08x EM2 0x%08x)", savedCgctl, savedPgctl, savedEm2);
-    } else {
-        if (!gatingOff) return;
-        gatingOff = false;
-        // Task 10.2 (audit K11), all profiles: put back only the one bit this
-        // driver changed in each register, from a fresh read, so a change the
-        // HDA driver made to any other bit during the session is kept. Skip a
-        // register that reads all-ones (function gone) instead of writing ones.
-        const uint32_t pg = pci->configRead32(PCI_PGCTL), em2 = r32(HDA_EM2), cg = pci->configRead32(PCI_CGCTL);
-        if (pg != UINT32_MAX) cfgWrite32(PCI_PGCTL, HdaAccess::restoreBits(pg, savedPgctl, PCI_PGCTL_ADSPPGD));
-        if (em2 != UINT32_MAX) w32(HDA_EM2, HdaAccess::restoreBits(em2, savedEm2, EM2_L1SEN));
-        if (cg != UINT32_MAX) cfgWrite32(PCI_CGCTL, HdaAccess::restoreBits(cg, savedCgctl, PCI_CGCTL_ADSPDCGE));
+        if (FailureIsolation::gatingOff(r, gatingState))
+            LOG("boot: clock/power gating off (CGCTL 0x%08x PGCTL 0x%08x EM2 0x%08x)",
+                gatingState.savedCgctl, gatingState.savedPgctl, gatingState.savedEm2);
+    } else if (FailureIsolation::gatingRestore(r, gatingState)) {
         LOG("boot: clock/power gating restored (own bits only: CGCTL 0x%08x PGCTL 0x%08x EM2 0x%08x)",
             pci->configRead32(PCI_CGCTL), pci->configRead32(PCI_PGCTL), r32(HDA_EM2));
     }
@@ -155,53 +145,38 @@ void TGLDmic::snapshotRegs() {
 }
 
 bool TGLDmic::streamStopReset(uint32_t sd) {
-    // Poll bounds are the Lifecycle stop-budget constants (Req 8.3): 300 us +
-    // 20 ms drain + 2 x 300 us reset, unchanged values.
-    w32(sd, r32(sd) & ~(HDA::SD_CTL_RUN | SD_CTL_INT_MASK));
-    if (!pollHda(sd, HDA::SD_CTL_RUN, 0, Lifecycle::kRunClearFastUs)) {
-        // a stalled DMA engine can take a while to drain after RUN is cleared
-        if (!pollHda(sd, HDA::SD_CTL_RUN, 0, Lifecycle::kRunClearDrainUs)) {
-            LOG("stream @0x%x: RUN did not clear (CTL 0x%08x)", sd, r32(sd));
-            return false;
-        }
-    }
-    w8(sd + SD_STS, SD_STS_MASK);                                      // W1C
-    w32(sd, r32(sd) | HDA::SD_CTL_SRST);
-    if (!pollHda(sd, HDA::SD_CTL_SRST, HDA::SD_CTL_SRST, Lifecycle::kStreamResetUs)) return false;
-    w32(sd, r32(sd) & ~HDA::SD_CTL_SRST);
-    return pollHda(sd, HDA::SD_CTL_SRST, 0, Lifecycle::kStreamResetUs);
+    // FailureIsolation::stopReset: RUN off (300 us, then the 20 ms stalled-DMA
+    // drain), STS cleared, SRST pulse (2 x 300 us). Poll bounds are the
+    // Lifecycle stop-budget constants (Req 8.3).
+    HdaRegs r = regs();
+    if (FailureIsolation::stopReset(r, sd)) return true;
+    LOG("stream @0x%x: stop/reset failed (CTL 0x%08x)", sd, r32(sd));
+    return false;
 }
 
 bool TGLDmic::prepareLoaderStream(uint32_t idx, uint32_t tag, size_t fwBytes) {
     uint32_t sd = sdOffset(idx);
-    // decouple this stream so its DMA goes to the DSP, not the HDA link
-    w32(ppOffset + HDA::PP_PPCTL, r32(ppOffset + HDA::PP_PPCTL) | (1u << idx));
-    if (!streamStopReset(sd)) { fail("loader stream reset", r32(sd)); return false; }
-    w32(sd + HDA::SD_BDPL, 0); w32(sd + HDA::SD_BDPU, 0);
-
-    // Two BDL entries (HDA requires LVI >= 1): fw split in halves, no IOC
+    // Two BDL entries (HDA requires LVI >= 1): fw split in halves, no IOC.
+    // Written to memory before the descriptor is touched; the engine reads it only after RUN.
     uint32_t half = (uint32_t)(fwBytes / 2) & ~0x7Fu;
     struct Bdle { uint32_t lo, hi, len, ioc; };
     auto bdl = reinterpret_cast<Bdle *>(bdlBuf.virt);
     bdl[0] = { (uint32_t)clBuf.iova, (uint32_t)(clBuf.iova >> 32), half, 0 };
     bdl[1] = { (uint32_t)(clBuf.iova + half), (uint32_t)((clBuf.iova + half) >> 32), (uint32_t)fwBytes - half, 0 };
     bdlBuf.sync(); clBuf.sync();
-
-    w32(sd, (r32(sd) & ~SD_TAG_MASK) | (tag << HDA::SD_CTL_TAG_SHIFT));
-    w32(sd + HDA::SD_CBL, (uint32_t)fwBytes);
-    w16(sd + HDA::SD_FMT, CL_FORMAT);
-    w16(sd + HDA::SD_LVI, 1);
-    w32(sd + HDA::SD_BDPL, (uint32_t)bdlBuf.iova);
-    w32(sd + HDA::SD_BDPU, (uint32_t)(bdlBuf.iova >> 32));
-    // Linux hda_data_stream_prepare(): enable SPIB for the loader stream with the full size.
-    // With SPIB enabled and SPIB = 0 the DMA engine fetches nothing.
+    // FailureIsolation::claimLoader, same register order as the base: decouple
+    // (PROCEN, so the DMA goes to the DSP and not the HDA link), stop/reset,
+    // program the descriptor, then (Linux hda_data_stream_prepare) SPIB enable
+    // with the full size: with SPIB enabled and SPIB = 0 the engine fetches
+    // nothing. The claim records each change so the release restores it.
+    HdaRegs r = regs();
+    if (!FailureIsolation::claimLoader(r, hdaCaps(), ldrClaim, idx, tag, (uint32_t)fwBytes, bdlBuf.iova)) {
+        fail("loader stream reset", r32(sd)); return false;
+    }
     if (spbOffset) {
-        uint32_t spib = spbOffset + SPB_SPIB_BASE + SPB_SPIB_STRIDE * idx;
-        uint32_t ctl0 = r32(spbOffset + SPB_SPBFCCTL), val0 = r32(spib);
-        w32(spbOffset + SPB_SPBFCCTL, ctl0 | (1u << idx));
-        w32(spib, (uint32_t)fwBytes);
-        LOG("boot: SPIB: SPBFCCTL 0x%08x -> 0x%08x, SPIB[%u] %u -> %u, MAXFIFO %u", ctl0,
-            r32(spbOffset + SPB_SPBFCCTL), idx, val0, r32(spib), r32(spib + 4));
+        const uint32_t spib = spbOffset + SPB_SPIB_BASE + SPB_SPIB_STRIDE * idx;
+        LOG("boot: SPIB: SPBFCCTL 0x%08x -> 0x%08x, SPIB[%u] %u -> %u, MAXFIFO %u", ldrClaim.spibeSaved,
+            r32(spbOffset + SPB_SPBFCCTL), idx, ldrClaim.spibSaved, r32(spib), r32(spib + 4));
     } else {
         LOG("boot: no SPB capability");
     }
@@ -212,17 +187,16 @@ bool TGLDmic::prepareLoaderStream(uint32_t idx, uint32_t tag, size_t fwBytes) {
     return true;
 }
 
+// FailureIsolation::releaseClaim: stop/reset, then SPIB, SPIBE, BDL pointers,
+// tag and PROCEN back to what they were before the claim (own bits, fresh
+// reads). A descriptor that does not stop keeps all of it (stuck).
 bool TGLDmic::releaseLoaderStream(uint32_t idx) {
-    uint32_t sd = sdOffset(idx);
-    if (!streamStopReset(sd)) return false;
-    if (spbOffset) {
-        w32(spbOffset + SPB_SPIB_BASE + SPB_SPIB_STRIDE * idx, 0);
-        w32(spbOffset + SPB_SPBFCCTL, r32(spbOffset + SPB_SPBFCCTL) & ~(1u << idx));
-    }
-    w32(sd + HDA::SD_BDPL, 0); w32(sd + HDA::SD_BDPU, 0);
-    w32(sd, r32(sd) & ~SD_TAG_MASK);
-    w32(ppOffset + HDA::PP_PPCTL, r32(ppOffset + HDA::PP_PPCTL) & ~(1u << idx));
-    return true;
+    if (!ldrClaim.active()) return true;
+    if (ldrClaim.index != idx) { LOG("boot: loader release for SD%u but SD%u is claimed", idx, ldrClaim.index); idx = ldrClaim.index; }
+    HdaRegs r = regs();
+    if (FailureIsolation::releaseClaim(r, hdaCaps(), ldrClaim)) return true;
+    LOG("boot: loader SD%u did not stop/reset (CTL 0x%08x)", idx, r32(sdOffset(idx)));
+    return false;
 }
 
 uint32_t TGLDmic::targetCoreMask() const {
@@ -239,7 +213,7 @@ bool TGLDmic::corePowerUp() {
     uint32_t mask = targetCoreMask();
     dw32(DSP::ADSPCS, d32(DSP::ADSPCS) | SPA(mask));
     uint32_t v = 0;
-    if (!pollDsp(DSP::ADSPCS, CPA(mask), CPA(mask), 50000, &v)) {
+    if (!pollDsp(DSP::ADSPCS, CPA(mask), CPA(mask), FailureIsolation::kCorePollUs, &v)) {
         // If multi-core power up timed out on CPA, check if core 0 powered up
         if (mask != CORE0 && (v & CPA(CORE0)) == CPA(CORE0)) {
             LOG("boot: core0 powered (CPA 0x%08x), continuing", v);
@@ -247,7 +221,7 @@ bool TGLDmic::corePowerUp() {
         }
         // Fallback: try core 0 only
         dw32(DSP::ADSPCS, (d32(DSP::ADSPCS) & ~SPA(mask)) | SPA(CORE0));
-        if (!pollDsp(DSP::ADSPCS, CPA(CORE0), CPA(CORE0), 50000, &v)) {
+        if (!pollDsp(DSP::ADSPCS, CPA(CORE0), CPA(CORE0), FailureIsolation::kCorePollUs, &v)) {
             fail("core0 power up (CPA)", v);
             return false;
         }
@@ -259,7 +233,7 @@ bool TGLDmic::corePowerUp() {
 bool TGLDmic::coreRun() {
     dw32(DSP::ADSPCS, d32(DSP::ADSPCS) & ~CRST(CORE0));
     uint32_t v;
-    if (!pollDsp(DSP::ADSPCS, CRST(CORE0), 0, 50000, &v)) { fail("core0 leave reset", v); return false; }
+    if (!pollDsp(DSP::ADSPCS, CRST(CORE0), 0, FailureIsolation::kCorePollUs, &v)) { fail("core0 leave reset", v); return false; }
     dw32(DSP::ADSPCS, d32(DSP::ADSPCS) & ~CSTALL(CORE0));
     v = d32(DSP::ADSPCS);
     if ((v & (CPA(CORE0) | SPA(CORE0) | CRST(CORE0) | CSTALL(CORE0))) != (CPA(CORE0) | SPA(CORE0))) {
@@ -271,13 +245,20 @@ bool TGLDmic::coreRun() {
 
 void TGLDmic::corePowerDown() {
     if (!dsp) return;
+    if (!controllerReachable()) {
+        // Task 10.4: no BAR4 write to a function that is not in D0 or not
+        // decoding memory; the DSP loses power with the controller anyway.
+        LOG("boot: DSP power-down skipped: controller not in D0 or not decoding memory");
+        setNoSnoop(false);
+        return;
+    }
     uint32_t mask = targetCoreMask();
     dw32(DSP::ADSPCS, d32(DSP::ADSPCS) | CSTALL(CORE0));
     dw32(DSP::ADSPCS, d32(DSP::ADSPCS) | CRST(CORE0));
-    pollDsp(DSP::ADSPCS, CRST(CORE0), CRST(CORE0), 50000);
+    pollDsp(DSP::ADSPCS, CRST(CORE0), CRST(CORE0), FailureIsolation::kCorePollUs);
     dw32(DSP::ADSPCS, d32(DSP::ADSPCS) & ~(SPA(mask) | SPA(CORE0)));
     uint32_t v = 0;
-    pollDsp(DSP::ADSPCS, CPA(CORE0), 0, 50000, &v);
+    pollDsp(DSP::ADSPCS, CPA(CORE0), 0, FailureIsolation::kCorePollUs, &v);
     LOG("boot: core powered down, ADSPCS 0x%08x", v);
     setNoSnoop(false);                  // DSP off: give the HDA driver its DEVC back
 }
@@ -327,6 +308,35 @@ bool TGLDmic::verifyFirmwareIntegrity(const unsigned char *fw, size_t size,
     return true;
 }
 
+// FailureIsolation::unwind adapter for the end of bootDsp (task 10.4).
+struct TGLDmic::BootOps {
+    TGLDmic *self;
+    uint32_t idx;
+    bool adl;
+    const char *stuckWhy {nullptr};
+    bool stopCapture() { return true; }               // the boot never claims the capture descriptor
+    bool stopLoader() {
+        // ADL: RUN must clear within 20 ms after the load before anything is released.
+        if (adl && !self->pollHda(self->sdOffset(idx), HDA::SD_CTL_RUN, 0, FailureIsolation::kLoaderRunClearUs)) {
+            self->ldrClaim.stuck = true;
+            stuckWhy = "loader RUN stuck; reboot required, DMA retained";
+            return false;
+        }
+        if (!self->releaseLoaderStream(idx)) { stuckWhy = "loader reset failed; reboot required, DMA retained"; return false; }
+        return true;
+    }
+    FailureIsolation::DspOff dspOff() {
+        self->corePowerDown();                          // also hands DEVC back (Shared policy)
+        if (!self->dsp || !self->controllerReachable()) return FailureIsolation::DspOff::Off;   // left to the power loss
+        const uint32_t cs = self->d32(DSP::ADSPCS);
+        return (cs != UINT32_MAX && (cs & CPA(CORE0))) ? FailureIsolation::DspOff::Stuck : FailureIsolation::DspOff::Off;
+    }
+    void restoreGating() { self->gating(true); self->setNoSnoop(false); }
+    void releaseCaptureDma() {}
+    void releaseLoaderDma() { self->clBuf.release(); self->bdlBuf.release(); }
+    void releasePower() {}                              // Lifecycle::abandonBoot drops the power request
+};
+
 bool TGLDmic::bootDsp() {
     const bool adl = platformFamily == kPlatformAlderLake;
     // Only an explicitly authorized, exact PCI candidate may attempt the ADL ROM
@@ -334,7 +344,8 @@ bool TGLDmic::bootDsp() {
     // service (msiService). The MSI boot is on-demand only: it is reached from
     // gatedStart after the IPC3-script guard passes (task 8.6), and refused here
     // too while the script is pending, before any DSP/HDA/firmware access.
-    if (loaderQuarantined || (adl && !adlBootOnly && !msiService) || platformFamily == kPlatformUnknown) {
+    if (loaderQuarantined) { fail("loader or DSP quarantined by an earlier failure; reboot required", 0); return false; }
+    if ((adl && !adlBootOnly && !msiService) || platformFamily == kPlatformUnknown) {
         fail("unsupported firmware platform", 0);
         return false;
     }
@@ -374,6 +385,7 @@ bool TGLDmic::bootDsp() {
             fail(what, HdaAccess::captureIndex(gcapRaw)); return false;
         }
     }
+    const uint32_t rejectsAtEntry = guardRejects;
     if (!dsp) {
         bar4 = pci->mapDeviceMemoryWithRegister(kIOPCIConfigBaseAddress4);
         if (!bar4) { fail("map BAR4", 0); return false; }
@@ -503,9 +515,9 @@ bool TGLDmic::bootDsp() {
         if (!corePowerUp()) break;
         dw32(DSP::HIPCIDR, DSP::IPC_BUSY | ROM_IPC_CONTROL | ROM_IPC_PURGE_FW | ((tag - 1) << 9));
         if (!coreRun()) break;
-        if (!pollDsp(DSP::HIPCIDA, DSP::IPC_DONE, DSP::IPC_DONE, 500000, &v)) { fail("ROM IPC ack (HIPCIDA)", v); break; }
+        if (!pollDsp(DSP::HIPCIDA, DSP::IPC_DONE, DSP::IPC_DONE, FailureIsolation::kRomIpcAckUs, &v)) { fail("ROM IPC ack (HIPCIDA)", v); break; }
         dw32(DSP::HIPCIDA, d32(DSP::HIPCIDA) | DSP::IPC_DONE);               // W1C
-        if (!pollDsp(DSP::ROM_STATUS, FSR_MASK, FSR_INIT_DONE, 300000, &v)) { fail("ROM init done", v); break; }
+        if (!pollDsp(DSP::ROM_STATUS, FSR_MASK, FSR_INIT_DONE, FailureIsolation::kRomInitUs, &v)) { fail("ROM init done", v); break; }
         LOG("boot: ROM init done, FSR 0x%08x", v);
         // hda_cl_copy_fw: run the stream, wait for FW_ENTERED, stop
         uint32_t sd = sdOffset(idx), dpib = VS_DPIB_BASE + VS_DPIB_STRIDE * idx;
@@ -520,7 +532,7 @@ bool TGLDmic::bootDsp() {
         // (wait 5 = DMA buffer full) every ~32 KB during the load: count those, don't log them.
         uint32_t lastFsr = d32(DSP::ROM_STATUS), t = 0, waitToggles = 0;
         LOG("boot: t=0us FSR 0x%08x", lastFsr);
-        while (t < 3000000) {
+        while (t < FailureIsolation::kFwLoadTraceUs) {
             IODelay(20); t += 20;
             uint32_t f = d32(DSP::ROM_STATUS);
             if (f == lastFsr) continue;
@@ -533,7 +545,7 @@ bool TGLDmic::bootDsp() {
             if ((f & FSR_MASK) == FSR_FW_ENTERED || (f & 0x80000000u)) break;
         }
         LOG("boot: trace end t=%uus FSR 0x%08x DPIB %u, %u wait toggles", t, lastFsr, r32(dpib), waitToggles);
-        bool entered = pollDsp(DSP::ROM_STATUS, FSR_MASK, FSR_FW_ENTERED, 1000, &v);
+        bool entered = pollDsp(DSP::ROM_STATUS, FSR_MASK, FSR_FW_ENTERED, FailureIsolation::kFwEnteredUs, &v);
         uint32_t lpib = r32(sd + HDA::SD_LPIB), dp = r32(dpib), ctl = r32(sd);
         w32(sd, r32(sd) & ~(HDA::SD_CTL_RUN | SD_CTL_INT_MASK));
         if (!entered) {
@@ -551,7 +563,7 @@ bool TGLDmic::bootDsp() {
         }
         LOG("boot: code loader FW_ENTERED, FSR 0x%08x, LPIB %u DPIB %u", v, lpib, dp);
         // FW_READY arrives as a DSP->host IPC in HIPCTDR
-        if (!pollDsp(DSP::HIPCTDR, DSP::IPC_BUSY, DSP::IPC_BUSY, 1000000, &v)) { fail("FW_READY (HIPCTDR)", v); break; }
+        if (!pollDsp(DSP::HIPCTDR, DSP::IPC_BUSY, DSP::IPC_BUSY, FailureIsolation::kFwReadyUs, &v)) { fail("FW_READY (HIPCTDR)", v); break; }
         uint32_t msg = v & 0x7FFFFFFF;
         uint32_t hdr0 = d32(DSP::MBOX_UP), hdr1 = d32(DSP::MBOX_UP + 4);
         LOG("boot: DSP message 0x%08x, mailbox hdr size %u cmd 0x%08x", msg, hdr0, hdr1);
@@ -565,21 +577,25 @@ bool TGLDmic::bootDsp() {
             if (abi != AcerDmic::firmwareAbi) { fail("FW_READY ABI mismatch", abi); break; }
         }
         if (msg != DSP::FW_READY || (adl && (hdr0 < 68 || hdr0 > 4096 || hdr1 != DSP::FW_READY))) { fail("unexpected first DSP message", msg); break; }
+        // Task 10.4: a write the MSI guard dropped during this boot means the
+        // sequence did not run as written. Refuse; the latch holds until reboot.
+        if (msiService && guardRejects != rejectsAtEntry) { fail("MSI: access guard refused a write during the boot", guardRejects); break; }
         ok = true;
     } while (false);
 
-    // Do not unmap buffers while the device may still DMA into them.
-    if (adl && !pollHda(sdOffset(idx), HDA::SD_CTL_RUN, 0, 20000)) {
+    // Task 10.4: one teardown for success and failure (FailureIsolation::unwind).
+    // 1. The loader descriptor is always released. If its DMA does not stop,
+    //    it is quarantined until reboot with its programming and its memory
+    //    (never unmap buffers the device may still DMA into), and the boot fails.
+    BootOps bops {this, idx, adl};
+    FailureIsolation::Held lh {};
+    lh.loader = true;
+    lh.loaderDma = true;
+    if (FailureIsolation::unwind(bops, lh).loaderStuck) {
         loaderQuarantined = true;
-        fail("loader RUN stuck; reboot required, DMA retained", idx);
-        return false;
+        fail(bops.stuckWhy ? bops.stuckWhy : "loader stuck; reboot required, DMA retained", idx);
+        ok = false;
     }
-    if (!releaseLoaderStream(idx)) {
-        loaderQuarantined = true;
-        fail("loader reset failed; reboot required, DMA retained", idx);
-        return false;
-    }
-    clBuf.release(); bdlBuf.release();
     if (ok) {
         snprintf(bootResult, sizeof(bootResult), "OK FW_READY");
         bootState = 1;
@@ -587,13 +603,24 @@ bool TGLDmic::bootDsp() {
         if (captureRequested) {
             if (adl) captureAcer(); else captureTest();
         }
-        if (captureQuarantined) { fail("capture DMA quarantined; reboot required", 0); return false; }
-        if (!keepRunning) corePowerDown();
-    } else {
-        corePowerDown();
+        if (captureQuarantined) { fail("capture DMA quarantined; reboot required", 0); ok = false; }
     }
-    bool stayUp = ok && keepRunning;               // service mode: DSP keeps running, gating stays off
-    if (!stayUp) gating(true);
+    // 2. Unless the service keeps the DSP running, the DSP is powered down and
+    //    the gating bits (and DEVC on the Shared policy) go back, also after a
+    //    quarantine. BME and D0i3 (legacy only) follow.
+    const bool stayUp = ok && keepRunning;     // service mode: DSP keeps running, gating stays off
+    if (!stayUp) {
+        FailureIsolation::Held dh {};
+        dh.dsp = true;
+        dh.gating = gatingState.off;
+        if (FailureIsolation::unwind(bops, dh).dsp == FailureIsolation::DspOff::Stuck) {
+            // Keep the first failure as the reason; the latch is reported either way.
+            if (ok) fail("DSP core 0 did not power down; reboot required", d32(DSP::ADSPCS));
+            else LOG("boot: DSP core 0 did not power down (ADSPCS 0x%08x); reboot required", d32(DSP::ADSPCS));
+            loaderQuarantined = true;
+            ok = false;
+        }
+    }
     if (forcedBme && !stayUp) pci->setBusMasterEnable(false);
     if ((d0i3 & D0I3C_I3) && !stayUp) w8(VS_D0I3C, d0i3);
     LOG("boot: PPCTL 0x%08x after boot, AppleHDA streams untouched", r32(ppOffset + HDA::PP_PPCTL));

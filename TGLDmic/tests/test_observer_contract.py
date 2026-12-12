@@ -84,8 +84,13 @@ class ObserverContract(unittest.TestCase):
         boot = (KEXT / "DspBoot.cpp").read_text()
         self.assertIn("HDA::SD_CTL_RUN | (msiService ? 0u : SD_CTL_INT_MASK)", boot)
         self.assertIn("PCI_DEVC_NSNPEN)) {\n            fail(\"MSI: DEVC no-snoop (NSNPEN) clear; DEVC not written\"", boot)
+        # Task 10.4: the gating sequences moved to FailureIsolation.hpp
+        # (host-tested in tests/host_failure_isolation.cpp); gating() calls them.
         gating = boot.split("void TGLDmic::gating(bool enable) {", 1)[1].split("\n}\n", 1)[0]
-        restore = gating.split("} else {", 1)[1]
+        self.assertIn("FailureIsolation::gatingOff(r, gatingState)", gating)
+        self.assertIn("FailureIsolation::gatingRestore(r, gatingState)", gating)
+        fi = (KEXT / "FailureIsolation.hpp").read_text()
+        restore = fi.split("template <class R> bool gatingRestore(R &r, Gating &g) {", 1)[1].split("\n}\n", 1)[0]
         self.assertEqual(restore.count("HdaAccess::restoreBits("), 3)
         self.assertNotIn("savedPgctl);", restore)
 def re_store(line):

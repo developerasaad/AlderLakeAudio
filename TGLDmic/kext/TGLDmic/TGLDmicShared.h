@@ -44,6 +44,13 @@ enum {
     // Added in interface version 2 (with the getInfo profile/caps fields); the
     // same condition is reported as kTGLDmicCapPendingIpc3 in the caps word.
     kTGLDmicStatePending   = 1u << 3,
+    // The driver is in a reported failure state (task 10.4, Requirement 12.3):
+    // the last bring-up failed (DSP boot, pipeline, power request) and stays
+    // failed until the next explicit client start, or a DMA was quarantined /
+    // the MSI access guard refused a write, which stays failed until reboot.
+    // The reason is in the registry (FailureReason, FailurePhase). Added in
+    // interface version 3.
+    kTGLDmicStateFailed    = 1u << 4,
 };
 
 // getInfo contract (kTGLDmicMethodGetInfo): no inputs, exactly kTGLDmicInfoCount
@@ -85,7 +92,7 @@ enum {
 
 // The interface version. The only definition: the kext reports it (getInfo and
 // kTGLDmicInterfaceProperty) and the HAL compares against it.
-#define kTGLDmicInterfaceVersion 2
+#define kTGLDmicInterfaceVersion 3
 #define kTGLDmicVersionString    "0.5.2"   // kept in sync with Info.plist by tools/set-version.sh
 // Ring format: S32_LE, 2 (Acer/MSI) or 4 (legacy) interleaved channels, 48 kHz.
 // ch0/ch1 = mic pair A; ch2 == ch3 = mic B on the legacy 4ch path.
@@ -101,3 +108,5 @@ enum {
 //       version is compatible for both the Acer and the MSI profile. Any
 //       difference means a mixed install (old HAL + new kext or the reverse)
 //       and the HAL refuses the driver (Requirement 8.10, task 9.3).
+//   3 - Failure isolation (task 10.4). Added state bit kTGLDmicStateFailed.
+//       The getInfo layout (8 scalars) and every other field are unchanged.

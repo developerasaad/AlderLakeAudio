@@ -229,9 +229,19 @@ bool TGLDmic::matchMsiProfile() {
 
     // Full MSI gate = PCI/subsystem/firmware AND NHLT EP0 (mirrors is_msi_full).
     msiCandidate = msiPci && msiNhltMatch;
+    // Task 10.4: say why the profile did not match (registry only). An
+    // unmatched board stays a PCI-only observer: BAR0 is never mapped, nothing
+    // is written, and AppleHDA keeps the controller exactly as it had it.
+    msiGateReason = msiCandidate ? nullptr
+                  : !msiOptedIn ? "not opted in (no -tgldmicmsiboot/-tgldmicmsicap/-tgldmicmsisvc)"
+                  : !msiPci ? "PCI id, subsystem or firmware size is not the MSI Modern 14 C12MO"
+                  : !nhlt ? "no NHLT table found on the controller or its ancestors"
+                  : "NHLT unparsable or without the MSI EP0 PDM capture endpoint";
+    if (msiGateReason) setProperty("MsiProfileReason", msiGateReason);
 
     // One-profile rule (Requirement 7.3): Acer and MSI are mutually exclusive.
     if (msiCandidate && adlBootOnly) {
+        setProperty("MsiProfileReason", "Acer and MSI gates both matched: one-profile rule refuses both");
         LOG("MSI/Acer gate conflict (subsystem 0x%08x) - refusing both profiles", hwSubsystem);
         msiCandidate = false;
         return false;
@@ -694,6 +704,14 @@ void TGLDmic::publish() {
         setProperty("StreamInvalidatedBySleep", sleepState.streamInvalidated);
         setProperty("ClientsAtSleep", sleepState.clientsAtSleep, 32);
         setProperty("DspFirmwareLostBySleep", sleepState.firmwareLost);
+        // Failure isolation (task 10.4, Req 12.3). FailureState is the getInfo
+        // kTGLDmicStateFailed bit; FailureLatched means until reboot.
+        setProperty("FailureState", FailureIsolation::failedBit(failState, failureLatched()));
+        setProperty("FailureLatched", failState.latched || failureLatched());
+        setProperty("FailurePhase", FailureIsolation::phaseName(failState.phase));
+        if (failReason[0]) setProperty("FailureReason", failReason);
+        setProperty("StartAttempts", failState.attempts, 32);
+        setProperty("StartFailures", failState.failures, 32);
         if (adlService) {
             setProperty("ADLServiceAllowed", true);
             setProperty("CaptureQuarantined", captureQuarantined || loaderQuarantined);
@@ -784,18 +802,22 @@ void TGLDmic::timerFired(OSObject *owner, IOTimerEventSource *sender) {
 IOReturn TGLDmic::gatedShutdown(OSObject *o, void *, void *, void *, void *) {
     auto self = OSDynamicCast(TGLDmic, o);
     if (!self) return kIOReturnBadArgument;
-    if (self->loaderQuarantined || self->captureQuarantined) return kIOReturnNotReady; // do not free/modify suspect DMA during teardown
+    // Task 10.4: a quarantined DMA keeps its descriptor and its memory (the
+    // engine may still address them), but the DSP, the gating bits and the
+    // power request are still put back (the base returned before all of it).
     if (self->adlService || self->msiService) {
         if (self->adlService) self->finishAcerService(); else self->finishMsiService();
-        if (self->captureQuarantined) return kIOReturnNotReady;
         self->startCount = 0;
+        if (self->captureQuarantined || self->loaderQuarantined) return kIOReturnNotReady;
         self->releaseCaptureBuffers();
         return kIOReturnSuccess;
     }
-    if (self->streaming || self->setupDone) self->pipelineStop();
+    const bool quarantined = self->loaderQuarantined || self->captureQuarantined;
+    if (!quarantined && (self->streaming || self->setupDone)) self->pipelineStop();
     self->startCount = 0;
     if (self->bootState == 1 && self->keepRunning) self->corePowerDown();
     self->gating(true);
+    if (quarantined || self->loaderQuarantined || self->captureQuarantined) return kIOReturnNotReady;
     self->releaseCaptureBuffers();
     return kIOReturnSuccess;
 }
