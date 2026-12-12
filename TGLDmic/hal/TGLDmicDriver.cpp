@@ -21,6 +21,13 @@
 // Zero time stamps (task 9.2): EnhancedAudio::DmaClock (DmaClock.hpp) turns the kernel's DMA
 // position reports into one stamp per ring, so the device clock follows the DSP's DMA.
 //
+// Interface guard (task 9.3, Requirements 8.10, 12.4): before opening a TGLDmic service the HAL
+// reads its "TGLDmicInterface" registry property. A missing property, a version other than
+// kTGLDmicInterfaceVersion, no profile, a firmware failure or pending-IPC3 is a terminal refusal
+// for that service (EnhancedAudio::ServiceGuard, VersionGuard.hpp): no device, one log line with
+// the registry entry ID, and the service is never opened again. A new service (match
+// notification) is evaluated afresh. Other repeated log lines are limited to one per 60 s.
+//
 // Structure follows Apple's NullAudio AudioServerPlugIn sample: one plug-in object, one device,
 // one input stream, one input volume control.
 
@@ -32,11 +39,13 @@
 #include <atomic>
 #include <math.h>
 #include <string.h>
+#include <time.h>
 #include <os/log.h>
 #include <dispatch/dispatch.h>
 #include "../kext/TGLDmic/TGLDmicShared.h"
 #include "EnhancedAudio.hpp"
 #include "DmaClock.hpp"
+#include "VersionGuard.hpp"
 
 #define kPlugIn_BundleID   "com.labrouss.TGLDmic.driver"
 // Upstream name, kept for every profile (task 9.1 review, evidence/dmic-hal.md): "Internal
@@ -72,6 +81,30 @@ using EnhancedAudio::kVolumeDefaultDB;
 
 static os_log_t gLog = OS_LOG_DEFAULT;                    // replaced in Initialize
 #define LOG(...) os_log(gLog, __VA_ARGS__)
+#define LOG_ERROR(...) os_log_error(gLog, __VA_ARGS__)
+
+// Log rate limit (task 9.3, Requirement 12.4): a line that can repeat goes through LOG_LIMITED
+// with its own key and is written at most once per EnhancedAudio::kLogIntervalNs (60 s). One-time
+// lines (Initialize, a publication, a terminal refusal) and per-session lines that carry the
+// session's values (IO started with its seed, the StopIO DMA-rate report) are not limited.
+// gLogMutex is a leaf lock; it may be taken under gPublishMutex or gIOMutex. Never used on the
+// IO thread.
+enum LogKey : unsigned {
+    kLogPublishRefused = 0,          // + (unsigned)Publish: non-terminal "no input device published"
+    kLogStartNoService = 16, kLogStartOpen, kLogStartInfo, kLogStartRefused, kLogStartMap,
+    kLogConnected, kLogKernelStart, kLogNoDmaPosition, kLogIoStopped, kLogKeyCount
+};
+static_assert((unsigned)EnhancedAudio::Publish::NoInterfaceVersion < kLogStartNoService,
+              "every Publish reason has its own kLogPublishRefused key");
+static pthread_mutex_t gLogMutex = PTHREAD_MUTEX_INITIALIZER;
+static EnhancedAudio::LogLimiter<kLogKeyCount> gLogLimiter;
+static bool logAllowed(unsigned key) {
+    pthread_mutex_lock(&gLogMutex);
+    const bool ok = gLogLimiter.allow(key, clock_gettime_nsec_np(CLOCK_MONOTONIC));
+    pthread_mutex_unlock(&gLogMutex);
+    return ok;
+}
+#define LOG_LIMITED(key, ...) do { if (logAllowed(key)) LOG(__VA_ARGS__); } while (0)
 
 // ------------------------------------------------------------------------------------------------
 // Publication state (task 9.1). Written only by applyPublication under gPublishMutex; gFormat and
@@ -81,7 +114,8 @@ static pthread_mutex_t gPublishMutex = PTHREAD_MUTEX_INITIALIZER;
 static std::atomic<bool> gPublished { false };
 static EnhancedAudio::DeviceFormat gFormat {};
 static uint64_t gProfile = kTGLDmicProfileNone;
-static int gLoggedReason = -1;                            // last Publish reason logged (log once)
+// Terminal refusals by registry entry ID (task 9.3), under gPublishMutex.
+static EnhancedAudio::ServiceGuard gGuard;
 static IONotificationPortRef gNotifyPort = nullptr;
 static io_iterator_t gMatchIter = IO_OBJECT_NULL;
 
@@ -202,21 +236,88 @@ static bool registryInterfaceVersion(io_service_t svc, uint64_t *out) {
     return ok;
 }
 
+// IORegistry entry ID of a service: the key of its terminal-refusal record (0 if unreadable).
+static uint64_t registryEntryId(io_service_t svc) {
+    uint64_t id = 0;
+    return IORegistryEntryGetRegistryEntryID(svc, &id) == KERN_SUCCESS ? id : 0;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Terminal refusals (task 9.3, Requirement 8.10). Caller holds gPublishMutex.
+// ------------------------------------------------------------------------------------------------
+static uint64_t infoField(const uint64_t *info, uint32_t count, int index) {
+    return info && count > (uint32_t)index ? info[index] : 0;
+}
+// The one log line for a service's terminal refusal: expected and actual interface version and
+// the registry entry ID. PendingIpc3 is the expected MSI state today, so it is default level.
+static void logTerminal(EnhancedAudio::Refusal r, const uint64_t *info, uint32_t count, uint64_t service) {
+    using EnhancedAudio::Refusal;
+    const uint64_t ver = infoField(info, count, kTGLDmicInfoVersion), profile = infoField(info, count, kTGLDmicInfoProfile),
+                   caps = infoField(info, count, kTGLDmicInfoCaps), state = infoField(info, count, kTGLDmicInfoState);
+    if (r == Refusal::NoInterfaceVersion)
+        LOG_ERROR("TGLDmic: no input device published: driver service 0x%llx has no readable \"" kTGLDmicInterfaceProperty
+                  "\" property (kext older than interface v2?), HAL interface v%d; logged once for this service, "
+                  "re-evaluated only when a new TGLDmic service appears", service, kTGLDmicInterfaceVersion);
+    else if (r == Refusal::VersionMismatch)
+        LOG_ERROR("TGLDmic: no input device published: interface version mismatch: driver v%llu, HAL v%d expected "
+                  "(service 0x%llx); logged once for this service, re-evaluated only when a new TGLDmic service "
+                  "appears (install a matching TGLDmic.kext and TGLDmic.driver, then reboot)",
+                  ver, kTGLDmicInterfaceVersion, service);
+    else if (r == Refusal::PendingIpc3)
+        LOG("TGLDmic: no input device published: %{public}s (service 0x%llx, driver v%llu, HAL v%d, profile %llu, "
+            "caps 0x%llx, state 0x%llx); logged once for this service", EnhancedAudio::refusalName(r), service, ver,
+            kTGLDmicInterfaceVersion, profile, caps, state);
+    else
+        LOG_ERROR("TGLDmic: no input device published: %{public}s (service 0x%llx, driver v%llu, HAL v%d, profile %llu, "
+                  "caps 0x%llx, state 0x%llx); logged once for this service", EnhancedAudio::refusalName(r), service, ver,
+                  kTGLDmicInterfaceVersion, profile, caps, state);
+}
+// Records the terminal refusal behind `d` for `service` and logs it the first time only.
+// Returns false (records nothing) when `d` is not a terminal refusal.
+static bool refuseOnceLocked(EnhancedAudio::PublishDecision d, const uint64_t *info, uint32_t count, uint64_t service) {
+    const EnhancedAudio::Refusal r = EnhancedAudio::terminalRefusal(d);
+    if (r == EnhancedAudio::Refusal::None) return false;
+    if (gGuard.refuse(service, r)) logTerminal(r, info, count, service);
+    return true;
+}
+static bool refuseOnce(EnhancedAudio::PublishDecision d, const uint64_t *info, uint32_t count, uint64_t service) {
+    pthread_mutex_lock(&gPublishMutex);
+    const bool terminal = refuseOnceLocked(d, info, count, service);
+    pthread_mutex_unlock(&gPublishMutex);
+    return terminal;
+}
+// Step 1 of every open (probe and StartIO): the guard record and the registry property, read
+// before IOServiceOpen. Returns true only when the caller may open the service. A refused or
+// already-refused service is never opened, mapped or started.
+static bool admitService(io_service_t svc, uint64_t service) {
+    uint64_t info[kTGLDmicInfoCount] = {};
+    uint64_t version = 0;
+    const bool have = registryInterfaceVersion(svc, &version);
+    info[kTGLDmicInfoVersion] = version;
+    pthread_mutex_lock(&gPublishMutex);
+    const EnhancedAudio::ProbePlan plan = EnhancedAudio::planProbe(gGuard, service, have, version);
+    if (plan.step == EnhancedAudio::ProbeStep::Refuse)
+        refuseOnceLocked(plan.decision, have ? info : nullptr, have ? kTGLDmicInfoCount : 0, service);
+    pthread_mutex_unlock(&gPublishMutex);
+    return plan.step == EnhancedAudio::ProbeStep::Open;
+}
+
+// Called by StartIO (first client) on a published device. A terminal refusal found here (for
+// example a firmware failure after publication) is recorded and logged once; the start is refused
+// but the device is not withdrawn from this thread. Other failures are rate-limited.
 static bool openKernel() {
     if (gConn != IO_OBJECT_NULL && gRing) return true;
     io_service_t svc = IOServiceGetMatchingService(MACH_PORT_NULL, IOServiceMatching(kTGLDmicServiceClass));
-    if (!svc) { LOG("TGLDmic: kext service not found"); return false; }
-    // Interface version check, step 1 (Requirement 8.10): the registry property.
-    // The single-shot log + publish-nothing policy is task 9.3.
-    uint64_t regVersion = 0;
-    if (registryInterfaceVersion(svc, &regVersion) && !EnhancedAudio::versionCompatible(regVersion)) {
-        LOG("TGLDmic: interface version mismatch: driver v%llu, HAL v%d", regVersion, kTGLDmicInterfaceVersion);
-        IOObjectRelease(svc);
-        return false;
-    }
+    if (!svc) { LOG_LIMITED(kLogStartNoService, "TGLDmic: start refused: kext service not found"); return false; }
+    // Interface version check, step 1 (Requirement 8.10): the registry property, before the open.
+    const uint64_t service = registryEntryId(svc);
+    if (!admitService(svc, service)) { IOObjectRelease(svc); return false; }
     kern_return_t kr = IOServiceOpen(svc, mach_task_self(), kTGLDmicUserClientType, &gConn);
     IOObjectRelease(svc);
-    if (kr != KERN_SUCCESS) { LOG("TGLDmic: IOServiceOpen failed 0x%x", kr); gConn = IO_OBJECT_NULL; return false; }
+    if (kr != KERN_SUCCESS) {
+        LOG_LIMITED(kLogStartOpen, "TGLDmic: start refused: IOServiceOpen failed 0x%x", kr);
+        gConn = IO_OBJECT_NULL; return false;
+    }
     // Step 2: the getInfo reply, indexed by the kTGLDmicInfo* names from
     // TGLDmicShared.h and checked by EnhancedAudio::checkInfo (version first,
     // then reply size, service bit, rate and ring geometry).
@@ -225,11 +326,12 @@ static bool openKernel() {
     const EnhancedAudio::InfoStatus st =
         kr == KERN_SUCCESS ? EnhancedAudio::checkInfo(info, n) : EnhancedAudio::InfoStatus::BadCount;
     if (kr != KERN_SUCCESS || st != EnhancedAudio::InfoStatus::Ok) {
-        // kIOReturnBadArgument here means the kext's getInfo layout differs from
-        // this HAL's (another interface version without the registry property).
-        LOG("TGLDmic: interface check failed (%{public}s) kr=0x%x driver-ver=%llu HAL-ver=%d profile=%llu caps=0x%llx",
-            EnhancedAudio::infoStatusName(st), kr, info[kTGLDmicInfoVersion], kTGLDmicInterfaceVersion,
-            info[kTGLDmicInfoProfile], info[kTGLDmicInfoCaps]);
+        // A getInfo version other than the registry's is terminal; anything else may be transient.
+        // kIOReturnBadArgument means the kext's getInfo layout differs from this HAL's.
+        if (!(kr == KERN_SUCCESS && refuseOnce({EnhancedAudio::Publish::InfoInvalid, st}, info, n, service)))
+            LOG_LIMITED(kLogStartInfo, "TGLDmic: start refused: interface check failed (%{public}s) kr=0x%x driver-ver=%llu "
+                "HAL-ver=%d profile=%llu caps=0x%llx", EnhancedAudio::infoStatusName(st), kr, info[kTGLDmicInfoVersion],
+                kTGLDmicInterfaceVersion, info[kTGLDmicInfoProfile], info[kTGLDmicInfoCaps]);
         IOServiceClose(gConn); gConn = IO_OBJECT_NULL; return false;
     }
     // The driver must still be capture-ready and report the profile and format the device was
@@ -237,9 +339,10 @@ static bool openKernel() {
     // refuses the start instead of running a stream that delivers silence.
     const EnhancedAudio::PublishDecision pd = EnhancedAudio::publishDecision(info, n);
     const EnhancedAudio::DeviceFormat fmt = EnhancedAudio::deviceFormat(info, n);
+    if (refuseOnce(pd, info, n, service)) { IOServiceClose(gConn); gConn = IO_OBJECT_NULL; return false; }
     if (pd.result != EnhancedAudio::Publish::Yes || !published() || info[kTGLDmicInfoProfile] != gProfile ||
         !EnhancedAudio::sameFormat(fmt, gFormat)) {
-        LOG("TGLDmic: start refused: %{public}s (profile %llu, caps 0x%llx, published profile %llu)",
+        LOG_LIMITED(kLogStartRefused, "TGLDmic: start refused: %{public}s (profile %llu, caps 0x%llx, published profile %llu)",
             pd.result != EnhancedAudio::Publish::Yes ? EnhancedAudio::publishName(pd.result) : "format changed since publication",
             info[kTGLDmicInfoProfile], info[kTGLDmicInfoCaps], gProfile);
         IOServiceClose(gConn); gConn = IO_OBJECT_NULL; return false;
@@ -247,12 +350,12 @@ static bool openKernel() {
     mach_vm_address_t addr = 0; mach_vm_size_t size = 0;
     kr = IOConnectMapMemory64(gConn, kTGLDmicRingMemoryType, mach_task_self(), &addr, &size, kIOMapAnywhere);
     if (kr != KERN_SUCCESS || size < info[kTGLDmicInfoRingBytes]) {
-        LOG("TGLDmic: map ring failed 0x%x size %llu", kr, size);
+        LOG_LIMITED(kLogStartMap, "TGLDmic: start refused: map ring failed 0x%x size %llu", kr, size);
         IOServiceClose(gConn); gConn = IO_OBJECT_NULL; return false;
     }
     gSourceChannels = fmt.sourceChannels; gFrameBytes = fmt.sourceFrameBytes; gRingFrames = fmt.ringFrames;
     gRing = reinterpret_cast<const int32_t *>(addr); gRingSize = size;
-    LOG("TGLDmic: connected, interface v%llu, profile %llu, caps 0x%llx, state 0x%llx, ring %llu bytes",
+    LOG_LIMITED(kLogConnected, "TGLDmic: connected, interface v%llu, profile %llu, caps 0x%llx, state 0x%llx, ring %llu bytes",
         info[kTGLDmicInfoVersion], info[kTGLDmicInfoProfile], info[kTGLDmicInfoCaps],
         info[kTGLDmicInfoState], size);
     return true;
@@ -293,13 +396,15 @@ static void notifyDeviceListChanged() {
     gHost->PropertiesChanged(gHost, kObjectID_PlugIn, 2, changed);
 }
 
-// Applies one decision. `probe` is the IOKit probe result; when it is Publish::Yes, `info` holds
-// a getInfo reply of `count` scalars and publishDecision decides. Each distinct reason is logged
-// once. A device that is already published keeps the format and UID it was published with.
-static EnhancedAudio::Publish applyPublication(EnhancedAudio::Publish probe, const uint64_t *info, uint32_t count) {
+// Applies one decision for driver service `service` (its registry entry ID). `info` holds the
+// getInfo reply of `count` scalars when there is one. A device that is already published keeps
+// the format and UID it was published with. Logging (task 9.3):
+// - a publication: once per transition to published;
+// - a terminal refusal (VersionGuard.hpp): once per service, through gGuard;
+// - any other refusal: at most once per 60 s per reason (LOG_LIMITED).
+static EnhancedAudio::Publish applyDecision(EnhancedAudio::PublishDecision d, const uint64_t *info, uint32_t count,
+                                            uint64_t service) {
     using EnhancedAudio::Publish;
-    EnhancedAudio::PublishDecision d { probe, EnhancedAudio::InfoStatus::Ok };
-    if (probe == Publish::Yes) d = EnhancedAudio::publishDecision(info, count);
     const bool now = d.result == Publish::Yes;
     pthread_mutex_lock(&gPublishMutex);
     const bool was = published();
@@ -307,48 +412,65 @@ static EnhancedAudio::Publish applyPublication(EnhancedAudio::Publish probe, con
         gFormat = EnhancedAudio::deviceFormat(info, count);
         gProfile = info[kTGLDmicInfoProfile];
         gPublished.store(true, std::memory_order_release);
-    } else if (!now && was) {
-        gPublished.store(false, std::memory_order_release);
-    }
-    if ((int)d.result != gLoggedReason) {
-        gLoggedReason = (int)d.result;
-        if (now)
-            LOG("TGLDmic: publishing input device \"%{public}s\" UID %{public}s: profile %llu, %u ch, %u Hz, "
-                "S%u_LE %u-byte frames (ring %u ch, %u-byte frames)", kDevice_Name,
-                EnhancedAudio::deviceUID(gProfile), gProfile, gFormat.channels, gFormat.rate,
-                gFormat.bitsPerChannel, gFormat.bytesPerFrame, gFormat.sourceChannels, gFormat.sourceFrameBytes);
-        else if (info && count > (uint32_t)kTGLDmicInfoCaps)
-            LOG("TGLDmic: no input device published: %{public}s (%{public}s; driver v%llu, HAL v%d, "
-                "profile %llu, caps 0x%llx, state 0x%llx)", EnhancedAudio::publishName(d.result),
-                EnhancedAudio::infoStatusName(d.info), info[kTGLDmicInfoVersion], kTGLDmicInterfaceVersion,
-                info[kTGLDmicInfoProfile], info[kTGLDmicInfoCaps], info[kTGLDmicInfoState]);
-        else
-            LOG("TGLDmic: no input device published: %{public}s", EnhancedAudio::publishName(d.result));
+        LOG("TGLDmic: publishing input device \"%{public}s\" UID %{public}s: profile %llu, %u ch, %u Hz, "
+            "S%u_LE %u-byte frames (ring %u ch, %u-byte frames), service 0x%llx", kDevice_Name,
+            EnhancedAudio::deviceUID(gProfile), gProfile, gFormat.channels, gFormat.rate,
+            gFormat.bitsPerChannel, gFormat.bytesPerFrame, gFormat.sourceChannels, gFormat.sourceFrameBytes, service);
+    } else if (!now) {
+        if (was) gPublished.store(false, std::memory_order_release);
+        if (!refuseOnceLocked(d, info, count, service) && logAllowed(kLogPublishRefused + (unsigned)d.result)) {
+            if (info && count > (uint32_t)kTGLDmicInfoCaps)
+                LOG("TGLDmic: no input device published: %{public}s (%{public}s; driver v%llu, HAL v%d, "
+                    "profile %llu, caps 0x%llx, state 0x%llx, service 0x%llx)", EnhancedAudio::publishName(d.result),
+                    EnhancedAudio::infoStatusName(d.info), info[kTGLDmicInfoVersion], kTGLDmicInterfaceVersion,
+                    info[kTGLDmicInfoProfile], info[kTGLDmicInfoCaps], info[kTGLDmicInfoState], service);
+            else
+                LOG("TGLDmic: no input device published: %{public}s (service 0x%llx)",
+                    EnhancedAudio::publishName(d.result), service);
+        }
     }
     pthread_mutex_unlock(&gPublishMutex);
     if (now != was) notifyDeviceListChanged();
     return d.result;
 }
+// `probe` is the IOKit probe result; when it is Publish::Yes, publishDecision decides over `info`.
+static EnhancedAudio::Publish applyPublication(EnhancedAudio::Publish probe, const uint64_t *info, uint32_t count,
+                                               uint64_t service = 0) {
+    EnhancedAudio::PublishDecision d { probe, EnhancedAudio::InfoStatus::Ok };
+    if (probe == EnhancedAudio::Publish::Yes) d = EnhancedAudio::publishDecision(info, count);
+    return applyDecision(d, info, count, service);
+}
 
-// Reads the driver's getInfo through a short-lived user client: no start, no ring mapping, no
-// DSP access (sGetInfo only reads state). A registry version other than this HAL's is applied as
-// a version-only reply, so checkInfo reports the mismatch without calling a foreign layout.
-static EnhancedAudio::Publish probeService(io_service_t svc) {
+// Evaluates one TGLDmic service (Initialize and match notifications only; no retry loop).
+// 1. A service with a terminal refusal is skipped: no open, no log.
+// 2. The registry property: missing or another version refuses without IOServiceOpen.
+// 3. getInfo through a short-lived user client: no start, no ring mapping, no DSP access
+//    (sGetInfo only reads state); publishDecision decides.
+static void probeService(io_service_t svc) {
     using EnhancedAudio::Publish;
+    const uint64_t service = registryEntryId(svc);
     uint64_t info[kTGLDmicInfoCount] = {};
     uint32_t n = kTGLDmicInfoCount;
-    uint64_t regVersion = 0;
-    if (registryInterfaceVersion(svc, &regVersion) && !EnhancedAudio::versionCompatible(regVersion)) {
-        info[kTGLDmicInfoVersion] = regVersion;
-        return applyPublication(Publish::Yes, info, n);
+    uint64_t version = 0;
+    const bool have = registryInterfaceVersion(svc, &version);
+    pthread_mutex_lock(&gPublishMutex);
+    const EnhancedAudio::ProbePlan plan = EnhancedAudio::planProbe(gGuard, service, have, version);
+    pthread_mutex_unlock(&gPublishMutex);
+    if (plan.step == EnhancedAudio::ProbeStep::Skip) return;
+    if (plan.step == EnhancedAudio::ProbeStep::Refuse) {
+        info[kTGLDmicInfoVersion] = version;
+        applyDecision(plan.decision, have ? info : nullptr, have ? n : 0, service);
+        return;
     }
     io_connect_t c = IO_OBJECT_NULL;
-    if (IOServiceOpen(svc, mach_task_self(), kTGLDmicUserClientType, &c) != KERN_SUCCESS)
-        return applyPublication(Publish::OpenFailed, nullptr, 0);
+    if (IOServiceOpen(svc, mach_task_self(), kTGLDmicUserClientType, &c) != KERN_SUCCESS) {
+        applyPublication(Publish::OpenFailed, nullptr, 0, service);
+        return;
+    }
     kern_return_t kr = IOConnectCallScalarMethod(c, kTGLDmicMethodGetInfo, nullptr, 0, info, &n);
     IOServiceClose(c);
-    if (kr != KERN_SUCCESS) return applyPublication(Publish::InfoCallFailed, nullptr, 0);
-    return applyPublication(Publish::Yes, info, n);
+    if (kr != KERN_SUCCESS) applyPublication(Publish::InfoCallFailed, nullptr, 0, service);
+    else applyPublication(Publish::Yes, info, n, service);
 }
 
 // Probes every newly matched TGLDmic service. Returns the number of services seen.
@@ -956,14 +1078,17 @@ static OSStatus StartIO(AudioServerPlugInDriverRef inDriver, AudioObjectID inDev
         if (!openKernel()) r = kAudioHardwareNotRunningError;
         else {
             kern_return_t kr = IOConnectCallScalarMethod(gConn, kTGLDmicMethodStart, nullptr, 0, nullptr, nullptr);
-            if (kr != KERN_SUCCESS) { LOG("TGLDmic: kernel start failed 0x%x", kr); r = kAudioHardwareNotRunningError; }
+            if (kr != KERN_SUCCESS) {
+                LOG_LIMITED(kLogKernelStart, "TGLDmic: kernel start failed 0x%x", kr);
+                r = kAudioHardwareNotRunningError;
+            }
             else {
                 // New IO session: new anchor and seed from the first report, empty fit, fresh rate
                 // statistics. Nothing from an earlier start/stop cycle is reused.
                 gClock.configure(gRingFrames, gFrameBytes, gTicksPerFrame);
                 if (!updatePosition()) {
                     IOConnectCallScalarMethod(gConn, kTGLDmicMethodStop, nullptr, 0, nullptr, nullptr);
-                    LOG("TGLDmic: no DMA position"); r = kAudioHardwareNotRunningError;
+                    LOG_LIMITED(kLogNoDmaPosition, "TGLDmic: no DMA position"); r = kAudioHardwareNotRunningError;
                 }
             }
         }
@@ -1001,7 +1126,7 @@ static OSStatus StopIO(AudioServerPlugInDriverRef inDriver, AudioObjectID inDevi
     else if (stopped && measured)
         LOG("TGLDmic: IO stopped; DMA clock %d ppm from nominal (max |%d| ppm)", ppm, maxPpm);
     else if (stopped)
-        LOG("TGLDmic: IO stopped");
+        LOG_LIMITED(kLogIoStopped, "TGLDmic: IO stopped");
     return kAudioHardwareNoError;
 }
 

@@ -1,4 +1,6 @@
 // Test actual HAL callbacks without hardware. Does not test coreaudiod synthesis or Siri.
+// Task 9.3: a version mismatch or missing interface property withdraws/blocks the device and is
+// recorded once per service; a new service is evaluated afresh.
 // Task 9.2: input volume/mute (range, scalar/dB mapping, NaN refusal, effective IO gain, host-storage
 // persistence across a simulated coreaudiod restart) and the zero-time-stamp period (one ring).
 // Task 9.1: the device exists only after applyPublication accepts a capture-ready reply; its
@@ -167,6 +169,34 @@ static void checkTask92() {
     CFRelease(gStore); gStore = nullptr;
 }
 
+// --- Task 9.3: interface-version guard -------------------------------------------------
+// applyDecision / applyPublication with a service ID: a terminal refusal withdraws the device,
+// is recorded once in gGuard, and the next probe of that service is a Skip (no open). A new
+// service ID is evaluated afresh. Logging itself goes to os_log and is not captured here; the
+// once-per-service and 60 s rules are tests/host_version_guard.cpp.
+static void checkTask93() {
+    using EnhancedAudio::Publish;
+    using EnhancedAudio::Refusal;
+    assert(published() && deviceCount() == 1);
+    uint64_t info[kTGLDmicInfoCount];
+    reply(kTGLDmicProfileMsi, kTGLDmicCapCaptureReady | kTGLDmicCapFirmwareOk, 2, kTGLDmicStateService, info);
+    info[kTGLDmicInfoVersion] = kTGLDmicInterfaceVersion + 1;        // a newer kext
+    const uint64_t oldSvc = 0x930001, newSvc = 0x930002, bareSvc = 0x930003;
+    assert(applyPublication(Publish::Yes, info, kTGLDmicInfoCount, oldSvc) == Publish::InfoInvalid);
+    assert(!published() && deviceCount() == 0 && gGuard.refused(oldSvc) == Refusal::VersionMismatch);
+    assert(applyPublication(Publish::Yes, info, kTGLDmicInfoCount, oldSvc) == Publish::InfoInvalid && deviceCount() == 0);
+    assert(!gGuard.refuse(oldSvc, Refusal::VersionMismatch));          // already logged: no second line
+    assert(EnhancedAudio::planProbe(gGuard, oldSvc, true, kTGLDmicInterfaceVersion).step == EnhancedAudio::ProbeStep::Skip);
+    // Missing registry property (probeService's Refuse step): no device, recorded once.
+    assert(applyDecision({Publish::NoInterfaceVersion, EnhancedAudio::InfoStatus::Ok}, nullptr, 0, bareSvc) ==
+           Publish::NoInterfaceVersion && deviceCount() == 0 && gGuard.refused(bareSvc) == Refusal::NoInterfaceVersion);
+    // A new service with the matching version: evaluated and published again with the same UID.
+    assert(EnhancedAudio::planProbe(gGuard, newSvc, true, kTGLDmicInterfaceVersion).step == EnhancedAudio::ProbeStep::Open);
+    info[kTGLDmicInfoVersion] = kTGLDmicInterfaceVersion;
+    assert(applyPublication(Publish::Yes, info, kTGLDmicInfoCount, newSvc) == Publish::Yes && deviceCount() == 1);
+    assert(CFEqual(uidOfDevice(), CFSTR("TGLDmic_InternalMic_P3_UID")) && gGuard.refused(newSvc) == Refusal::None);
+}
+
 int main() {
     using EnhancedAudio::Publish;
     uint64_t info[kTGLDmicInfoCount];
@@ -291,6 +321,7 @@ int main() {
     a.mSelector=kAudioObjectPropertyModelName;
     assert(GetPropertyDataImpl(gDriverRef,kObjectID_Device,0,&a,0,nullptr,sizeof(name),&used,&name)==0 && name!=nullptr);
     checkTask92();
+    checkTask93();
     std::printf("hal_source_contract: OK\n");
     return 0;
 }
