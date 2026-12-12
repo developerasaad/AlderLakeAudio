@@ -118,7 +118,7 @@ int main() {
     // --- 2. a new service is re-evaluated; it logs at most once too -------------------
     {
         Hal h;
-        Service a {0x1001, true, 3, {}}, b {0x1002, true, 1, {}}, c {0x1003, true, v, {}};
+        Service a {0x1001, true, v + 1, {}}, b {0x1002, true, 1, {}}, c {0x1003, true, v, {}};   // newer, older, matching
         fillInfo(acer, kTGLDmicStateService, a.reply);
         fillInfo(acer, kTGLDmicStateService, b.reply);
         fillInfo(msiCap, kTGLDmicStateService, c.reply);

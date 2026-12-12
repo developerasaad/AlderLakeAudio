@@ -38,20 +38,20 @@ static void fillInfo(const Inputs &in, uint32_t stateBits, uint64_t out[kTGLDmic
 }
 
 int main() {
-    // --- one constant, version 2 ----------------------------------------------
-    static_assert(kTGLDmicInterfaceVersion == 2, "MSI getInfo ABI is interface version 2");
+    // --- one constant, version 3 (task 10.4 added kTGLDmicStateFailed) -------
+    static_assert(kTGLDmicInterfaceVersion == 3, "MSI getInfo ABI is interface version 3");
     static_assert(versionCompatible(kTGLDmicInterfaceVersion), "HAL accepts its own version");
-    static_assert(!versionCompatible(1) && !versionCompatible(3) && !versionCompatible(0),
+    static_assert(!versionCompatible(1) && !versionCompatible(2) && !versionCompatible(4) && !versionCompatible(0),
                   "HAL rejects any other version");
 
     // --- getInfo layout --------------------------------------------------------
-    static_assert(kTGLDmicInfoCount == 8, "getInfo reply has 8 scalars at version 2");
+    static_assert(kTGLDmicInfoCount == 8, "getInfo reply has 8 scalars at versions 2 and 3");
     static_assert(kTGLDmicInfoVersion == 0 && kTGLDmicInfoState == 1 && kTGLDmicInfoRate == 2 &&
                   kTGLDmicInfoChannels == 3 && kTGLDmicInfoRingBytes == 4 && kTGLDmicInfoFrameBytes == 5,
                   "the six version-1 fields keep their positions");
     static_assert(kTGLDmicInfoProfile == 6 && kTGLDmicInfoCaps == 7, "profile and caps appended at version 2");
     static_assert(kTGLDmicStateDspUp == 1u && kTGLDmicStateStreaming == 2u && kTGLDmicStateService == 4u &&
-                  kTGLDmicStatePending == 8u, "state bits");
+                  kTGLDmicStatePending == 8u && kTGLDmicStateFailed == 16u, "state bits");
     static_assert(kTGLDmicProfileNone == 0 && kTGLDmicProfileLegacy == 1 && kTGLDmicProfileAcer == 2 &&
                   kTGLDmicProfileMsi == 3, "profile ids");
     static_assert(kTGLDmicCapCaptureReady == 1u && kTGLDmicCapPendingIpc3 == 2u &&
@@ -101,7 +101,8 @@ int main() {
     // Mismatched version is rejected as a version mismatch, for both profiles,
     // even when every other field is valid.
     for (const Inputs *in : {&msi, &acer}) {
-        for (uint64_t v : {uint64_t(0), uint64_t(1), uint64_t(3), uint64_t(kTGLDmicInterfaceVersion) + 100}) {
+        for (uint64_t v : {uint64_t(0), uint64_t(1), uint64_t(2), uint64_t(kTGLDmicInterfaceVersion) + 1,
+                           uint64_t(kTGLDmicInterfaceVersion) + 100}) {
             fillInfo(*in, kTGLDmicStateService, info);
             info[kTGLDmicInfoVersion] = v;
             assert(checkInfo(info, kTGLDmicInfoCount) == InfoStatus::VersionMismatch);

@@ -9,6 +9,7 @@
 #include "HdaAccess.hpp"
 #include "Lifecycle.hpp"
 #include "SleepWake.hpp"
+#include "FailureIsolation.hpp"
 
 struct IpcMsg;   // IpcReplay.hpp
 namespace InterfaceInfo { struct Inputs; }   // InterfaceInfo.hpp (getInfo field derivation)
@@ -87,6 +88,7 @@ private:
     bool msiCandidate {false};
     bool msiNhltMatch {false};
     bool matchMsiProfile();   // evaluate the MSI gate; record dual identity (Req 7.5)
+    const char *msiGateReason {nullptr};   // why the MSI gate did not match (task 10.4, registry only)
     // MSI on-demand capture lifecycle (task 8.6, Requirements 8.1, 8.3, 8.4,
     // 8.12). The MSI service is the Acer service parameterized by profile: both
     // run startService/stopService/finishService with their DmicServiceScript,
@@ -111,7 +113,6 @@ private:
     bool adlCapture {false};
     bool adlService {false};
     bool adlDspOwned {false};
-    uint32_t adlSavedSpb {0};       // SPB state saved by startService (Acer or MSI; profiles are exclusive)
     bool startAcerService();
     bool stopAcerService();
     void finishAcerService();
@@ -156,7 +157,7 @@ private:
     bool keepRunning {false};
     uint32_t bootState {0};           // 0 idle, 1 done ok, 2 failed
     char bootResult[96] {};
-    uint32_t savedCgctl {0}, savedPgctl {0}, savedEm2 {0};
+    FailureIsolation::Gating gatingState {};   // DSP clock/power gating change and its saved bits (K11)
     DmaBuffer clBuf, bdlBuf;
 
     // Every controller write goes through the HdaAccess guard (task 10.2). A
@@ -184,6 +185,31 @@ private:
 
     uint32_t sdOffset(uint32_t globalIndex) { return 0x80 + 0x20 * globalIndex; }
     bool streamStopReset(uint32_t sd);
+    // Task 10.4 (Requirements 9.8, 9.9, 12.3): the descriptor claim/release
+    // sequences, the gating change and the failure teardown order are the pure
+    // templates of FailureIsolation.hpp, run through this backend (the guarded
+    // accessors above), so every write still passes the HdaAccess guard.
+    struct HdaRegs {
+        TGLDmic *t;
+        uint32_t r32(uint32_t o) { return t->r32(o); }
+        void w32(uint32_t o, uint32_t v) { t->w32(o, v); }
+        void w16(uint32_t o, uint16_t v) { t->w16(o, v); }
+        void w8(uint32_t o, uint8_t v) { t->w8(o, v); }
+        bool poll(uint32_t o, uint32_t m, uint32_t w, uint32_t us) { return t->pollHda(o, m, w, us); }
+        uint32_t cfgRead32(uint32_t o) { return t->pci->configRead32(o); }
+        void cfgWrite32(uint32_t o, uint32_t v) { t->cfgWrite32(o, v); }
+    };
+    HdaRegs regs() { return HdaRegs{this}; }
+    FailureIsolation::Caps hdaCaps() const { return FailureIsolation::Caps{ppOffset, spbOffset}; }
+    FailureIsolation::Claim ldrClaim {}, capClaim {};   // what the loader / capture claim changed
+    struct BootOps;                  // FailureIsolation::unwind adapter for the bootDsp tail (DspBoot.cpp)
+    struct ServiceUnwind;            // FailureIsolation::unwind adapter for finishService (Capture.cpp)
+    bool controllerReachable();      // D0 and memory decoding: BAR accesses reach the controller
+    // Terminal failure state (Req 12.3): kTGLDmicStateFailed in getInfo, Failure* in the registry.
+    FailureIsolation::Status failState {};
+    char failReason[96] {};
+    bool failureLatched() const;     // quarantine, or an MSI guard rejection: failed until reboot
+    void noteStart(const Lifecycle::StartOutcome &o);
     void setNoSnoop(bool on);
     uint16_t savedDevc {0};
     bool devcChanged {false};
@@ -232,6 +258,7 @@ private:
     bool prepareCaptureStream(uint32_t idx, uint32_t tag);
     bool ensureCaptureBuffers();
     void releaseCaptureBuffers();
+    void releaseSessionBuffers();     // page table + BDL; the ring stays (the HAL maps it)
     bool pipelineStart();
     void pipelineStop();
     bool dspAlive(bool logReason = false);
@@ -243,7 +270,6 @@ private:
     bool serviceMode {false};
     bool streaming {false};
     bool setupDone {false}, triggered {false};
-    bool gatingOff {false};
     uint32_t startCount {0};
     uint64_t generation {0};
     IOCommandGate *gate {nullptr};
