@@ -76,6 +76,10 @@ bool TGLDmic::ipcSend(const uint32_t *msg, uint32_t words, uint32_t *reply, uint
 
 bool TGLDmic::replay(const IpcMsg *list, uint32_t count, const char *phase) {
     for (uint32_t i = 0; i < count; i++) {
+        // Task 10.3: a start that is replaying its setup/start script stops
+        // between messages when system sleep is waiting for the gate. The
+        // caller then rolls back, and the sleep handler finds nothing to undo.
+        if (startInFlight && powerLossPending) { capFail("system sleep requested during start", i); return false; }
         const IpcMsg &m = list[i];
         uint32_t buf[64];
         if (!m.data || m.words < 2 || m.words > COUNT(buf) || !Enhanced::ipcRequest(m.words, m.data[0]) || m.data[1] != m.cmd || (m.patch == kPatchPcmParams && m.words <= kPcmParamPeriod)) { capFail("IPC message too large", m.words); return false; }
@@ -245,7 +249,62 @@ struct TGLDmic::ServiceOps {
         if (self->adlService) self->adlDspOwned = true;
         if (self->msiService) self->msiDspOwned = true;
     }
-    bool startPipeline() { return self->pipelineStart(); }
+    // The setup/start replay stops between IPC messages if system sleep is
+    // waiting (Capture.cpp replay). Only here: rollback and teardown run in full.
+    bool startPipeline() {
+        self->startInFlight = true;
+        const bool ok = self->pipelineStart();
+        self->startInFlight = false;
+        return ok;
+    }
+
+    // ---- SleepWake.hpp (task 10.3) -------------------------------------
+    bool powerLossPending() const { return self->powerLossPending; }
+    bool captureActive() const { return self->captureActive(); }
+    bool dspPowered() const {
+        return self->adlDspOwned || self->msiDspOwned || self->keepRunning || self->gatingOff;
+    }
+    // Ignores the client refcount. Acer/MSI: stopService (trigger-stop, DMA
+    // stop/reset, PCM_FREE + teardown, descriptor/PROCEN/SPIB release).
+    // Legacy: pipelineStop (same order). Every wait is a bounded poll
+    // (SleepWake::quiesceWorstUs). A quarantined DMA is left alone, as in
+    // gatedShutdown: the base never touches suspect DMA again.
+    void stopCapture() {
+        if (self->captureQuarantined || self->loaderQuarantined) {
+            self->LOG("sleep: capture DMA quarantined earlier - not touched");
+        } else if (self->adlService) {
+            self->stopAcerService();
+        } else if (self->msiService) {
+            self->stopMsiService();
+        } else if (self->streaming || self->setupDone) {
+            self->pipelineStop();
+        }
+        self->streaming = false;
+    }
+    // Lowest DSP power state the base supports: core 0 stalled, reset and
+    // unpowered (CPA clear), gating bits restored, DEVC handed back.
+    void powerDownDsp() {
+        if (!self->captureQuarantined && !self->loaderQuarantined && self->dsp &&
+            self->memoryDecoded() && self->inD0()) {
+            self->corePowerDown();                                 // 2 x 50 ms polls
+            if (!self->pollDsp(DSP::ADSPCS, 1u << 24, 0, SleepWake::kDspPowerPollUs)) {
+                self->captureQuarantined = true;
+                self->capFail("DSP power down failed at sleep", self->d32(DSP::ADSPCS));
+            }
+            self->gating(true);
+        } else {
+            self->LOG("sleep: DSP not reachable (quarantined, unmapped or controller not in D0) - "
+                      "left to the power loss");
+        }
+        self->adlDspOwned = self->msiDspOwned = false;
+        self->keepRunning = false;
+        if (self->adlService || self->msiService) self->bootState = 0;
+    }
+    void invalidateStream() {
+        self->streaming = false;
+        self->generation++;                      // no position of the old stream is reported again
+        if (self->ringBuf.virt) { bzero(self->ringBuf.virt, self->ringBuf.size); self->ringBuf.sync(); }
+    }
     void rollback() {
         if (self->adlService) self->finishAcerService();
         else if (self->msiService) self->finishMsiService();
@@ -264,16 +323,21 @@ struct TGLDmic::ServiceOps {
     }
 };
 
+Lifecycle::GateIn TGLDmic::lifecycleGate() const {
+    return Lifecycle::GateIn{
+        serviceMode, platformFamily == kPlatformAlderLake, adlService, msiService,
+        MsiDmic::ipc3ScriptAvailable, captureQuarantined || loaderQuarantined, ready,
+        samples >= Lifecycle::kMinObservedSamples,
+    };
+}
+
 IOReturn TGLDmic::gatedStart(OSObject *o, void *, void *, void *, void *) {
     auto self = OSDynamicCast(TGLDmic, o);
     if (!self) return kIOReturnBadArgument;
-    const Lifecycle::GateIn in = {
-        self->serviceMode, self->platformFamily == kPlatformAlderLake, self->adlService, self->msiService,
-        MsiDmic::ipc3ScriptAvailable, self->captureQuarantined || self->loaderQuarantined, self->ready,
-        self->samples >= Lifecycle::kMinObservedSamples,
-    };
+    const Lifecycle::GateIn in = self->lifecycleGate();
     ServiceOps ops {self};
-    const Lifecycle::StartOutcome out = Lifecycle::clientStart(ops, in, self->startCount);
+    auto guarded = SleepWake::guard(ops, self->sleepState);   // sleep/wake rules (task 10.3)
+    const Lifecycle::StartOutcome out = Lifecycle::clientStart(guarded, in, self->startCount);
     switch (out.gate) {
         case Lifecycle::Gate::Unsupported: return kIOReturnUnsupported;
         // MSI capture bring-up waits for the live-trace IPC3 script (task 13.3).
@@ -307,7 +371,8 @@ IOReturn TGLDmic::gatedStop(OSObject *o, void *, void *, void *, void *) {
     auto self = OSDynamicCast(TGLDmic, o);
     if (!self) return kIOReturnBadArgument;
     ServiceOps ops {self};
-    if (Lifecycle::clientStop(ops, self->startCount) != Lifecycle::StopResult::TornDown) return kIOReturnSuccess;
+    auto guarded = SleepWake::guard(ops, self->sleepState);
+    if (Lifecycle::clientStop(guarded, self->startCount) != Lifecycle::StopResult::TornDown) return kIOReturnSuccess;
     if (self->adlService || self->msiService) {
         self->publish();
         return self->captureQuarantined ? kIOReturnIOError : kIOReturnSuccess;
@@ -317,41 +382,58 @@ IOReturn TGLDmic::gatedStop(OSObject *o, void *, void *, void *, void *) {
     return kIOReturnSuccess;
 }
 
-// System sleep / parent power-down while streaming: the DSP will lose state, so stop cleanly.
-IOReturn TGLDmic::gatedPowerLost(OSObject *o, void *, void *, void *, void *) {
+// System sleep (task 10.3, Requirements 9.6, 9.7). setPowerState(0) runs this
+// on the command gate when IOKit takes away the power TGLDmic holds. IOKit
+// does that to a power child before its parent (the HDA driver object) changes
+// state, and waits for this call to return. So the capture DMA is stopped and
+// the DSP is off before AppleHDAController lowers the controller's power, and
+// before the PCI function leaves D0. A start or stop that held the gate has
+// finished first; a start stops early because powerLossPending is set.
+// Order and state rules: SleepWake::powerLost (host-tested). Wake: nothing
+// here; the next client start boots the DSP again (SleepWake::Guard).
+IOReturn TGLDmic::gatedSleep(OSObject *o, void *, void *, void *, void *) {
     auto self = OSDynamicCast(TGLDmic, o);
     if (!self) return kIOReturnBadArgument;
-    if (self->adlService || self->msiService) {
-        if (self->adlService) self->finishAcerService(); else self->finishMsiService();
-        self->publish();
-        return kIOReturnSuccess;
-    }
-    if (self->streaming || self->setupDone) {
-        self->LOG("svc: power going down while streaming - stopping pipeline");
-        self->pipelineStop();
-        self->corePowerDown();
-        self->gating(true);
-    }
+    ServiceOps ops {self};
+    const uint32_t clients = self->startCount;
+    const SleepWake::SleepResult r =
+        SleepWake::powerLost(ops, self->sleepState, SleepWake::mode(self->lifecycleGate()), clients);
+    self->powerLossPending = false;
+    if (r == SleepWake::SleepResult::Ignored) return kIOReturnSuccess;
+    self->LOG("sleep: power removed by the HDA driver's power domain: %s (clients %u kept, not restarted); "
+              "DSP off, power hold released, firmware will be booted again on the next start",
+              r == SleepWake::SleepResult::Quiesced ? "capture stopped, stream invalidated" : "not capturing",
+              clients);
+    self->publish();
     return kIOReturnSuccess;
 }
 
+// The hold counts only once IOKit has granted state 1 (setPowerState(1)), not
+// merely when the registers look usable: during a system sleep transition the
+// registers can still read fine while the HDA driver is about to power down,
+// and IOKit grants no power to a child until the domain is up again (wake).
 bool TGLDmic::holdPower() {
-    if (pmJoined && pmState != 1) changePowerStateTo(1);
+    if (pmJoined) { pmWanted = true; if (pmState != 1) changePowerStateTo(1); }
     for (uint32_t t = 0; t < 3000; t += 10) {
-        if (memoryDecoded() && inD0() && r32(HDA::GCTL) != 0xFFFFFFFF && (r32(HDA::GCTL) & 1)) {
+        if (powerLossPending) { LOG("svc: system sleep in progress - start refused"); return false; }
+        const bool granted = !pmJoined || pmState == 1;
+        if (granted && pmJoined && SleepWake::powerGranted(sleepState))
+            LOG("svc: first power grant since sleep (no hardware action); DSP will be booted again");
+        if (granted && memoryDecoded() && inD0() && r32(HDA::GCTL) != 0xFFFFFFFF && (r32(HDA::GCTL) & 1)) {
             if (t) LOG("svc: controller usable after %u ms (HDA driver power state %u)", t, pmParent ? (unsigned)pmParent->getPowerState() : 0u);
             return true;
         }
         IOSleep(10);
     }
-    LOG("svc: controller still not usable after 3 s (CMD 0x%04x D0 %d GCTL 0x%08x, HDA driver power state %u, ours %lu)",
+    LOG("svc: controller still not usable after 3 s (CMD 0x%04x D0 %d GCTL 0x%08x, HDA driver power state %u, ours %lu%s)",
         pci->configRead16(kIOPCIConfigCommand), inD0(), memoryDecoded() ? r32(HDA::GCTL) : 0,
-        pmParent ? (unsigned)pmParent->getPowerState() : 0u, pmState);
+        pmParent ? (unsigned)pmParent->getPowerState() : 0u, (unsigned long)pmState,
+        pmJoined && pmState != 1 ? ", power state 1 not granted" : "");
     return false;
 }
 
 void TGLDmic::releasePower() {
-    if (pmJoined) changePowerStateTo(0);
+    if (pmJoined) { pmWanted = false; changePowerStateTo(0); }
 }
 
 IOReturn TGLDmic::gatedEnsureBuffers(OSObject *o, void *, void *, void *, void *) {
@@ -635,6 +717,11 @@ static_assert(kMsiScript.available() == MsiDmic::ipc3ScriptAvailable,
               "MsiDmic::ipc3ScriptAvailable must match the wired MSI service script");
 // Requirement 8.3: trigger-stop + DMA stop/reset fit the 2 s stop budget.
 static_assert(Lifecycle::stopFitsBudget(Lifecycle::kTriggerStopMsgs), "pipeline stop exceeds 2 s budget");
+// Task 10.3: the whole sleep quiesce (stop list + teardown + DSP power-down) is bounded.
+static_assert(SleepWake::quiesceFitsBudget(COUNT(AcerDmic::stop), COUNT(AcerDmic::teardown)),
+              "Acer sleep quiesce exceeds its budget");
+static_assert(SleepWake::quiesceFitsBudget(COUNT(kIpc_stop), COUNT(kIpc_teardown)),
+              "legacy sleep quiesce exceeds its budget");
 }
 
 // RC2: reuse the hardware-proven RC1 IPC sequence, retain the mapped ring across sessions.

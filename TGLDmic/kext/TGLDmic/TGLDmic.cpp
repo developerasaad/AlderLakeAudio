@@ -84,10 +84,25 @@ void TGLDmic::joinPowerParent() {
     LOG("PM: power child of %s (power state %u)", parent->getMetaClass()->getClassName(), (unsigned)parent->getPowerState());
 }
 
+// Task 10.3 (Requirements 9.6, 9.7). TGLDmic is a power child of the HDA
+// driver object (AppleHDAController), which is the power child of the HDEF
+// IOPCIDevice. When system sleep lowers that power domain while we hold state
+// 1, IOKit calls this with state 0 before the HDA driver's own setPowerState,
+// and the parent waits for our acknowledgement. The quiesce (gatedSleep: stop
+// capture DMA, DSP off, power hold released) runs synchronously on our gate
+// and is bounded (SleepWake::quiesceWorstUs), so returning kIOPMAckImplied
+// means "done". State 0 after our own releasePower (pmWanted false) is the
+// normal idle drop and needs nothing. Wake: no call reaches us (our request
+// is 0 by then); the next client start asks for power again.
 IOReturn TGLDmic::setPowerState(unsigned long state, IOService *) {
-    unsigned long old = pmState;
+    const unsigned long old = pmState;
+    if (state == 0 && old == 1 && pmWanted && gate) {
+        powerLossPending = true;      // a start holding the gate stops at its next step
+        pmState = 0;
+        gate->runAction(gatedSleep);  // clears powerLossPending
+        return kIOPMAckImplied;
+    }
     pmState = state;
-    if (state == 0 && old == 1 && gate && (streaming || setupDone)) gate->runAction(gatedPowerLost);
     return kIOPMAckImplied;
 }
 
@@ -672,6 +687,13 @@ void TGLDmic::publish() {
         setProperty("Streaming", streaming);
         setProperty("StreamGeneration", generation, 64);
         setProperty("PowerHold", pmState == 1);
+        // Sleep/wake (task 10.3). Registry only; the HAL sees the invalidated
+        // stream through the existing Streaming state bit and GetPosition errors.
+        setProperty("SleepCount", sleepState.powerLosses, 32);
+        setProperty("WakeGrantCount", sleepState.grantsAfterLoss, 32);
+        setProperty("StreamInvalidatedBySleep", sleepState.streamInvalidated);
+        setProperty("ClientsAtSleep", sleepState.clientsAtSleep, 32);
+        setProperty("DspFirmwareLostBySleep", sleepState.firmwareLost);
         if (adlService) {
             setProperty("ADLServiceAllowed", true);
             setProperty("CaptureQuarantined", captureQuarantined || loaderQuarantined);
