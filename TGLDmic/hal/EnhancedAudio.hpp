@@ -18,8 +18,9 @@ constexpr bool readableWindow(uint64_t start, uint64_t count, uint64_t produced,
 // HAL-side reader of the driver's interface version and getInfo reply. Indexes
 // the reply only through the kTGLDmicInfo* names in TGLDmicShared.h and compares
 // against the kTGLDmicInterfaceVersion this HAL was compiled with. A matching
-// version is compatible for every profile (Acer, MSI, legacy). Task 9.3 uses
-// VersionMismatch to publish no device and log once.
+// version is compatible for every profile (Acer, MSI, legacy). VersionMismatch
+// is a terminal refusal (task 9.3, hal/VersionGuard.hpp): no device, logged once
+// per driver service.
 enum class InfoStatus { Ok, VersionMismatch, BadCount, NotService, BadRate, BadGeometry };
 constexpr bool versionCompatible(uint64_t driverVersion) {
     return driverVersion == (uint64_t)kTGLDmicInterfaceVersion;
@@ -112,9 +113,12 @@ constexpr bool sameFormat(const DeviceFormat &a, const DeviceFormat &b) {
 // failure. Otherwise it publishes no device, so no client ever records silence
 // from a device that cannot capture. The first three reasons come from the
 // IOKit probe in TGLDmicDriver.cpp; publishDecision covers the reply.
+// NoInterfaceVersion (task 9.3): the service has no readable kTGLDmicInterfaceProperty
+// (for example a kext older than interface v2), so the HAL does not open it.
 enum class Publish {
     Yes, NoService, OpenFailed, InfoCallFailed,
-    InfoInvalid, NoProfile, FirmwareFailed, PendingIpc3, NotCaptureReady, BadFormat
+    InfoInvalid, NoProfile, FirmwareFailed, PendingIpc3, NotCaptureReady, BadFormat,
+    NoInterfaceVersion
 };
 struct PublishDecision { Publish result; InfoStatus info; };
 constexpr PublishDecision publishDecision(const uint64_t *info, uint32_t count) {
@@ -138,6 +142,8 @@ constexpr const char *publishName(Publish p) {
          : p == Publish::FirmwareFailed ? "firmware integrity check failed"
          : p == Publish::PendingIpc3 ? "capture pending the MSI IPC3 script (task 13.3)"
          : p == Publish::NotCaptureReady ? "driver not capture-ready"
+         : p == Publish::NoInterfaceVersion ? "driver reports no interface version (" kTGLDmicInterfaceProperty
+                                              " property missing or not a number)"
          : "unsupported sample format";
 }
 
