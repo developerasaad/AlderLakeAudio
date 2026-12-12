@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include <math.h>
 #include "../kext/TGLDmic/TGLDmicShared.h"
 
 // User-space audio conversion; no allocations, locks or floating point in the kext.
@@ -164,5 +165,54 @@ inline void stereoS32(const int32_t *f, uint32_t channels, int mode, double gain
         l = (l + f[2]) * .5; r = (r + f[3]) * .5;
     }
     out[0] = saturate32(l * gain); out[1] = saturate32(r * gain);
+}
+
+// --- Input volume and mute (task 9.2, Requirements 8.5, 8.6) -------------------
+// The device's one input volume control (kAudioVolumeControlClassID) and mute
+// control (kAudioMuteControlClassID). Range and taper are upstream's: 0 to +36 dB,
+// default +12 dB, scalar linear in dB (scalar 0 = 0 dB = the DSP output
+// unchanged, scalar 1 = +36 dB). The range only boosts: the SOF DMIC stream is
+// quiet at the topology's default gain, and attenuating an S32 stream after the
+// DSP cannot undo clipping inside the DSP. Silence is the mute control.
+// TGLDmicDriver.cpp keeps these values off the IO thread except for the one
+// effective gain (GainPlan::halGain), which it publishes through a lock-free
+// std::atomic<double>; the IO thread reads only that atomic.
+constexpr float kVolumeMinDB = 0.0f, kVolumeMaxDB = 36.0f, kVolumeDefaultDB = 12.0f;
+inline bool finiteValue(float v) { return isfinite(v) != 0; }
+// Callers reject non-finite input before mapping (SetPropertyData answers
+// kAudioHardwareIllegalOperationError); these helpers clamp finite values only.
+inline float clampDb(float db) { return db < kVolumeMinDB ? kVolumeMinDB : db > kVolumeMaxDB ? kVolumeMaxDB : db; }
+inline float dbToScalar(float db) { return (clampDb(db) - kVolumeMinDB) / (kVolumeMaxDB - kVolumeMinDB); }
+inline float scalarToDb(float s) {
+    const float c = s < 0.f ? 0.f : s > 1.f ? 1.f : s;
+    return kVolumeMinDB + c * (kVolumeMaxDB - kVolumeMinDB);
+}
+inline double dbToGain(float db) { return pow(10.0, (double)clampDb(db) / 20.0); }
+// A value read back from host storage after a coreaudiod restart: anything that
+// is not a finite number falls back to the default; numbers are clamped.
+inline float restoredVolumeDb(bool present, float stored) {
+    return present && finiteValue(stored) ? clampDb(stored) : kVolumeDefaultDB;
+}
+
+// DSP gain hook (Requirement 8.5). The MSI IPC3 topology has a gain (volume)
+// component, but its component id and the COMP_SET_VALUE word encoding come
+// from the live trace (task 13.3, docs/linux-ipc-capture.md), so the driver has
+// no gain method and reports no gain capability yet. Until it does,
+// kDspGainControl stays false and the HAL applies volume and mute itself
+// (Requirement 8.6). When the trace exists: add a capability bit and a set-gain
+// user-client method (an interface change, so kTGLDmicInterfaceVersion goes to
+// 3), derive dspGain from the getInfo caps, and send dspDb / dspMute from
+// TGLDmicDriver.cpp applyInputGain (SetPropertyData's thread, never the IO
+// thread). halGain is then 1, so the gain is never applied twice.
+constexpr bool kDspGainControl = false;
+struct GainPlan {
+    double halGain;   // multiplier the IO thread applies (0 = muted)
+    bool   dsp;       // true: volume and mute go to the DSP gain component
+    float  dspDb;     // DSP target gain in dB (dsp only)
+    bool   dspMute;   // DSP mute switch (dsp only)
+};
+inline GainPlan planGain(float db, bool muted, bool dspGain) {
+    if (dspGain) return GainPlan{1.0, true, clampDb(db), muted};
+    return GainPlan{muted ? 0.0 : dbToGain(db), false, 0.f, false};
 }
 }

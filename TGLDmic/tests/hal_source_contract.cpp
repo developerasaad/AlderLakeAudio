@@ -1,10 +1,13 @@
 // Test actual HAL callbacks without hardware. Does not test coreaudiod synthesis or Siri.
+// Task 9.2: input volume/mute (range, scalar/dB mapping, NaN refusal, effective IO gain, host-storage
+// persistence across a simulated coreaudiod restart) and the zero-time-stamp period (one ring).
 // Task 9.1: the device exists only after applyPublication accepts a capture-ready reply; its
 // UID, transport, scope and stream formats come from that reply. Build (CoreAudio SDK):
 //   c++ -std=c++17 -Wall -Wextra -Werror -Wno-unused-parameter -Ikext/TGLDmic tests/hal_source_contract.cpp
 //       -framework CoreAudio -framework CoreFoundation -framework IOKit -o /tmp/hal_source_contract
 #include "../hal/TGLDmicDriver.cpp"
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <initializer_list>
 #ifdef NDEBUG
@@ -29,6 +32,141 @@ static CFStringRef uidOfDevice() {
     assert(GetPropertyDataImpl(gDriverRef, kObjectID_Device, 0, &a, 0, nullptr, sizeof(s), &used, &s) == 0);
     return s;
 }
+// --- Task 9.2: volume/mute controls, persistence, zero-time-stamp period -------------
+// A host with in-memory storage stands in for coreaudiod's per-plug-in storage, so a
+// "coreaudiod restart" is: reset the control state, then restoreControls() (Initialize).
+static CFMutableDictionaryRef gStore = nullptr;
+static int gChangedCalls = 0;
+static OSStatus hostChanged(AudioServerPlugInHostRef, AudioObjectID, UInt32, const AudioObjectPropertyAddress *) {
+    ++gChangedCalls; return 0;
+}
+static OSStatus hostCopy(AudioServerPlugInHostRef, CFStringRef key, CFPropertyListRef *out) {
+    CFPropertyListRef v = CFDictionaryGetValue(gStore, key);
+    *out = v ? CFRetain(v) : nullptr;
+    return v ? kAudioHardwareNoError : kAudioHardwareUnspecifiedError;
+}
+static OSStatus hostWrite(AudioServerPlugInHostRef, CFStringRef key, CFPropertyListRef v) { CFDictionarySetValue(gStore, key, v); return 0; }
+static OSStatus hostDelete(AudioServerPlugInHostRef, CFStringRef key) { CFDictionaryRemoveValue(gStore, key); return 0; }
+static OSStatus hostConfig(AudioServerPlugInHostRef, AudioObjectID, UInt64, void *) { return 0; }
+static const AudioServerPlugInHostInterface kTestHost = { hostChanged, hostCopy, hostWrite, hostDelete, hostConfig };
+
+static OSStatus getF(AudioObjectPropertySelector sel, Float32 *v) {
+    AudioObjectPropertyAddress p = {sel, kAudioObjectPropertyScopeGlobal, 0}; UInt32 used = 0;
+    return GetPropertyDataImpl(gDriverRef, kObjectID_Volume_Input_Master, 0, &p, 0, nullptr, sizeof(*v), &used, v);
+}
+static Float32 volDb() { Float32 v = -1; assert(getF(kAudioLevelControlPropertyDecibelValue, &v) == 0); return v; }
+static Float32 volScalar() { Float32 v = -1; assert(getF(kAudioLevelControlPropertyScalarValue, &v) == 0); return v; }
+static OSStatus setVol(AudioObjectPropertySelector sel, Float32 v) {
+    AudioObjectPropertyAddress p = {sel, kAudioObjectPropertyScopeGlobal, 0};
+    return SetPropertyData(gDriverRef, kObjectID_Volume_Input_Master, 0, &p, 0, nullptr, sizeof(v), &v);
+}
+static UInt32 muteValue() {
+    AudioObjectPropertyAddress p = {kAudioBooleanControlPropertyValue, kAudioObjectPropertyScopeGlobal, 0};
+    UInt32 v = 99, used = 0;
+    assert(GetPropertyDataImpl(gDriverRef, kObjectID_Mute_Input_Master, 0, &p, 0, nullptr, sizeof(v), &used, &v) == 0);
+    return v;
+}
+static OSStatus setMute(UInt32 v) {
+    AudioObjectPropertyAddress p = {kAudioBooleanControlPropertyValue, kAudioObjectPropertyScopeGlobal, 0};
+    return SetPropertyData(gDriverRef, kObjectID_Mute_Input_Master, 0, &p, 0, nullptr, sizeof(v), &v);
+}
+static Float32 storedDb() {
+    CFNumberRef n = (CFNumberRef)CFDictionaryGetValue(gStore, CFSTR(kStorageKey_InputVolumeDB));
+    Float32 v = -1; assert(n && CFNumberGetValue(n, kCFNumberFloat32Type, &v)); return v;
+}
+static void coreaudiodRestart() {   // upstream start-up values, then Initialize's restore
+    gVolumeDB.store(kVolumeDefaultDB); gMuted.store(false); gHalGain.store(EnhancedAudio::dbToGain(kVolumeDefaultDB));
+    restoreControls();
+}
+static void checkTask92() {
+    assert(published());   // MSI device published by main()
+    gStore = CFDictionaryCreateMutable(nullptr, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    gHost = &kTestHost;
+    UInt32 used = 0, v = 0;
+    // Zero-time-stamp period = one ring (65536 B / 8 B = 8192 frames); not running; no stamp without IO.
+    AudioObjectPropertyAddress p = {kAudioDevicePropertyZeroTimeStampPeriod, kAudioObjectPropertyScopeGlobal, 0};
+    assert(GetPropertyDataImpl(gDriverRef, kObjectID_Device, 0, &p, 0, nullptr, sizeof(v), &used, &v) == 0);
+    assert(v == 8192 && v == gFormat.ringFrames && v == EnhancedAudio::zeroTimeStampPeriod(65536 / 8));
+    p.mSelector = kAudioDevicePropertyDeviceIsRunning;
+    assert(GetPropertyDataImpl(gDriverRef, kObjectID_Device, 0, &p, 0, nullptr, sizeof(v), &used, &v) == 0 && v == 0);
+    Float64 st = 0; UInt64 ht = 0, seed = 0;
+    assert(GetZeroTimeStamp(gDriverRef, kObjectID_Device, 0, &st, &ht, &seed) == kAudioHardwareNotRunningError);
+    // Empty storage (first run): upstream default +12 dB, unmuted.
+    coreaudiodRestart();
+    assert(volDb() == 12.f && std::fabs(volScalar() - 1.f / 3.f) < 1e-6f && muteValue() == 0);
+    assert(gHalGain.load() == EnhancedAudio::dbToGain(12.f));
+    {
+        AudioValueRange r = {}; AudioObjectPropertyAddress q = {kAudioLevelControlPropertyDecibelRange, kAudioObjectPropertyScopeGlobal, 0};
+        assert(GetPropertyDataImpl(gDriverRef, kObjectID_Volume_Input_Master, 0, &q, 0, nullptr, sizeof(r), &used, &r) == 0);
+        assert(r.mMinimum == 0.0 && r.mMaximum == 36.0);
+    }
+    // dB and scalar sets: applied to the IO gain, stored, announced once per change.
+    const int c0 = gChangedCalls;
+    assert(setVol(kAudioLevelControlPropertyDecibelValue, 20.f) == 0 && volDb() == 20.f && storedDb() == 20.f);
+    assert(gHalGain.load() == EnhancedAudio::dbToGain(20.f) && gChangedCalls == c0 + 1);
+    assert(setVol(kAudioLevelControlPropertyDecibelValue, 20.f) == 0 && gChangedCalls == c0 + 1);   // unchanged: no notification
+    assert(setVol(kAudioLevelControlPropertyScalarValue, 0.5f) == 0 && volDb() == 18.f && volScalar() == 0.5f && storedDb() == 18.f);
+    assert(setVol(kAudioLevelControlPropertyDecibelValue, 99.f) == 0 && volDb() == 36.f);            // clamped
+    assert(setVol(kAudioLevelControlPropertyScalarValue, -1.f) == 0 && volDb() == 0.f && gHalGain.load() == 1.0);
+    // NaN and infinities are refused and change nothing (a NaN gain would reach the IO path).
+    assert(setVol(kAudioLevelControlPropertyScalarValue, NAN) == kAudioHardwareIllegalOperationError);
+    assert(setVol(kAudioLevelControlPropertyDecibelValue, INFINITY) == kAudioHardwareIllegalOperationError);
+    assert(setVol(kAudioLevelControlPropertyDecibelValue, -INFINITY) == kAudioHardwareIllegalOperationError);
+    assert(volDb() == 0.f && gHalGain.load() == 1.0 && storedDb() == 0.f);
+    {
+        AudioObjectPropertyAddress q = {kAudioLevelControlPropertyDecibelValue, kAudioObjectPropertyScopeGlobal, 0};
+        UInt16 small = 0;
+        assert(SetPropertyData(gDriverRef, kObjectID_Volume_Input_Master, 0, &q, 0, nullptr, sizeof(small), &small) ==
+               kAudioHardwareBadPropertySizeError);
+        Float32 c = 0.25f;
+        q.mSelector = kAudioLevelControlPropertyConvertScalarToDecibels;
+        assert(GetPropertyDataImpl(gDriverRef, kObjectID_Volume_Input_Master, 0, &q, 0, nullptr, sizeof(c), &used, &c) == 0 && c == 9.f);
+        c = 27.f; q.mSelector = kAudioLevelControlPropertyConvertDecibelsToScalar;
+        assert(GetPropertyDataImpl(gDriverRef, kObjectID_Volume_Input_Master, 0, &q, 0, nullptr, sizeof(c), &used, &c) == 0 && c == 0.75f);
+        c = NAN;
+        assert(GetPropertyDataImpl(gDriverRef, kObjectID_Volume_Input_Master, 0, &q, 0, nullptr, sizeof(c), &used, &c) ==
+               kAudioHardwareIllegalOperationError);
+    }
+    // Mute: effective IO gain 0, stored, announced; unmute restores the volume's gain.
+    assert(setVol(kAudioLevelControlPropertyDecibelValue, 24.f) == 0);
+    const int c1 = gChangedCalls;
+    assert(setMute(1) == 0 && muteValue() == 1 && gHalGain.load() == 0.0 && gChangedCalls == c1 + 1);
+    assert(CFDictionaryGetValue(gStore, CFSTR(kStorageKey_InputMute)) == kCFBooleanTrue);
+    assert(setMute(7) == 0 && gChangedCalls == c1 + 1);                    // any non-zero = muted, unchanged
+    assert(setMute(0) == 0 && muteValue() == 0 && gHalGain.load() == EnhancedAudio::dbToGain(24.f));
+    // ReadInput while muted writes silence and returns without touching the ring or the kernel.
+    {
+        SInt32 buf[64]; memset(buf, 0x5a, sizeof(buf));
+        AudioServerPlugInIOCycleInfo cyc = {}; cyc.mInputTime.mSampleTime = 0;
+        assert(setMute(1) == 0);
+        assert(DoIOOperation(gDriverRef, kObjectID_Device, kObjectID_Stream_Input, 0, kAudioServerPlugInIOOperationReadInput,
+                             32, &cyc, buf, nullptr) == 0);
+        for (SInt32 s : buf) assert(s == 0);
+    }
+    // coreaudiod restart: the stored +24 dB and mute come back.
+    coreaudiodRestart();
+    assert(volDb() == 24.f && muteValue() == 1 && gHalGain.load() == 0.0);
+    assert(setMute(0) == 0);
+    coreaudiodRestart();
+    assert(volDb() == 24.f && muteValue() == 0 && gHalGain.load() == EnhancedAudio::dbToGain(24.f));
+    // Bad stored values: not a number or NaN -> default; out of range -> clamped; mute as a number.
+    CFDictionarySetValue(gStore, CFSTR(kStorageKey_InputVolumeDB), CFSTR("loud"));
+    coreaudiodRestart(); assert(volDb() == 12.f);
+    Float32 bad = NAN;
+    CFNumberRef n = CFNumberCreate(nullptr, kCFNumberFloat32Type, &bad);
+    CFDictionarySetValue(gStore, CFSTR(kStorageKey_InputVolumeDB), n); CFRelease(n);
+    coreaudiodRestart(); assert(volDb() == 12.f && gHalGain.load() == EnhancedAudio::dbToGain(12.f));
+    bad = 99.f; n = CFNumberCreate(nullptr, kCFNumberFloat32Type, &bad);
+    CFDictionarySetValue(gStore, CFSTR(kStorageKey_InputVolumeDB), n); CFRelease(n);
+    SInt32 one = 1; CFNumberRef m = CFNumberCreate(nullptr, kCFNumberSInt32Type, &one);
+    CFDictionarySetValue(gStore, CFSTR(kStorageKey_InputMute), m); CFRelease(m);
+    coreaudiodRestart(); assert(volDb() == 36.f && muteValue() == 1);
+    CFDictionarySetValue(gStore, CFSTR(kStorageKey_InputMute), CFSTR("yes"));
+    coreaudiodRestart(); assert(muteValue() == 0);
+    gHost = nullptr;
+    CFRelease(gStore); gStore = nullptr;
+}
+
 int main() {
     using EnhancedAudio::Publish;
     uint64_t info[kTGLDmicInfoCount];
@@ -152,6 +290,7 @@ int main() {
     assert(GetPropertyDataImpl(gDriverRef,ids[2],0,&a,sizeof(bad),&bad,sizeof(name),&used,&name)!=0);
     a.mSelector=kAudioObjectPropertyModelName;
     assert(GetPropertyDataImpl(gDriverRef,kObjectID_Device,0,&a,0,nullptr,sizeof(name),&used,&name)==0 && name!=nullptr);
+    checkTask92();
     std::printf("hal_source_contract: OK\n");
     return 0;
 }
