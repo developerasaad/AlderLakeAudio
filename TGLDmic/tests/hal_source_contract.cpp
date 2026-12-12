@@ -190,6 +190,14 @@ static void checkTask93() {
     // Missing registry property (probeService's Refuse step): no device, recorded once.
     assert(applyDecision({Publish::NoInterfaceVersion, EnhancedAudio::InfoStatus::Ok}, nullptr, 0, bareSvc) ==
            Publish::NoInterfaceVersion && deviceCount() == 0 && gGuard.refused(bareSvc) == Refusal::NoInterfaceVersion);
+    // Task 10.4: this HAL is interface v3; a v2 kext (the task 9.4 pair) is refused by registry and by getInfo.
+    static_assert(kTGLDmicInterfaceVersion == 3, "HAL compiled for interface version 3");
+    const uint64_t v2Svc = 0x930004;
+    assert(!EnhancedAudio::checkRegistry(true, 2).open);
+    info[kTGLDmicInfoVersion] = 2;
+    assert(EnhancedAudio::checkInfo(info, kTGLDmicInfoCount) == EnhancedAudio::InfoStatus::VersionMismatch);
+    assert(applyPublication(Publish::Yes, info, kTGLDmicInfoCount, v2Svc) == Publish::InfoInvalid &&
+           deviceCount() == 0 && gGuard.refused(v2Svc) == Refusal::VersionMismatch);
     // A new service with the matching version: evaluated and published again with the same UID.
     assert(EnhancedAudio::planProbe(gGuard, newSvc, true, kTGLDmicInterfaceVersion).step == EnhancedAudio::ProbeStep::Open);
     info[kTGLDmicInfoVersion] = kTGLDmicInterfaceVersion;

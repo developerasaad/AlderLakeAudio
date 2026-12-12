@@ -6,7 +6,11 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 
 # Preflight: is the matching kext loaded? (same rules as the .pkg installer)
 WANT_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$DIR/TGLDmic.driver/Contents/Info.plist" 2>/dev/null || echo '?')"
-WANT_IF=1
+# Interface version compiled into the plug-in (TGLDmicDriver.cpp build stamp, from TGLDmicShared.h).
+WANT_IF="$(strings -a "$DIR/TGLDmic.driver/Contents/MacOS/TGLDmic" 2>/dev/null | grep -oE 'TGLDmicHALInterfaceVersion=[0-9]+' | sort -u | sed 's/.*=//')"
+case "$WANT_IF" in
+  ''|*[!0-9]*) echo "ERROR: TGLDmic.driver carries no single TGLDmicHALInterfaceVersion stamp; rebuild it."; exit 1 ;;
+esac
 IOR="$(ioreg -r -c TGLDmic -d 1 -w0 2>/dev/null)"
 prop() { printf '%s\n' "$IOR" | sed -n "s/.*\"$1\" = \"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p" | head -1; }
 if [ -z "$IOR" ]; then

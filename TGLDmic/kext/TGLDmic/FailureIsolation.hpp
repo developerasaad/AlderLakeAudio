@@ -250,7 +250,9 @@ template <class Ops> Unwound unwind(Ops &ops, const Held &h) {
 //     for an ordinary failure, which is what the base already did;
 //   * until reboot when a DMA was quarantined or the MSI access guard refused a
 //     write, which is also what the base already did (the start gate refuses
-//     with NotReady, bootDsp and startService refuse on guardRejects).
+//     with NotReady, bootDsp and startService refuse on guardRejects);
+//   * until reboot when TGLDmic::start could not create the gate or timer of
+//     an on-demand service: the service is never registered (recordLatch).
 enum class Phase : uint8_t { None, Power, Boot, Pipeline, Stop, Latched };
 constexpr const char *phaseName(Phase p) {
     switch (p) {
@@ -259,7 +261,7 @@ constexpr const char *phaseName(Phase p) {
         case Phase::Boot:     return "DSP boot";
         case Phase::Pipeline: return "capture pipeline";
         case Phase::Stop:     return "stop";
-        case Phase::Latched:  return "quarantined or access guard: until reboot";
+        case Phase::Latched:  return "until reboot: DMA quarantined, access guard refusal or service not registered";
     }
     return "unknown";
 }

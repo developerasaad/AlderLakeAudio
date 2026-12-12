@@ -630,6 +630,15 @@ bool TGLDmic::start(IOService *provider) {
         if (timer && workLoop->addEventSource(timer) == kIOReturnSuccess)
             timer->setTimeoutMS(kPollMs);
     }
+    if ((adlService || msiService) && !(gate && timer)) {
+        // Task 10.4 (Req 12.3): an on-demand service without its gate or timer
+        // is never registered (no user client, no HAL device, no DSP/HDA
+        // write). start still returns true, so IOKit keeps the PCI device and
+        // AppleHDAController exactly as they are; the reason is published.
+        FailureIsolation::recordLatch(failState);
+        snprintf(failReason, sizeof(failReason), "start: no work loop, command gate or timer; service not registered");
+        LOG("%s (until reboot)", failReason);
+    }
     publish();
     // On-demand services (Acer, MSI) are published only with a working gate +
     // timer, so a user client can never reach an ungated lifecycle.

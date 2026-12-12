@@ -61,7 +61,7 @@ enum {
 // Adding a new state/caps bit is also bumped (as kTGLDmicStatePending was in v2).
 enum {
     kTGLDmicInfoVersion    = 0,   // kTGLDmicInterfaceVersion the kext was built with
-    kTGLDmicInfoState      = 1,   // kTGLDmicState* runtime bits (DSP up, streaming, service, pending)
+    kTGLDmicInfoState      = 1,   // kTGLDmicState* runtime bits (DSP up, streaming, service, pending, failed)
     kTGLDmicInfoRate       = 2,   // sample rate in Hz (48000 for every profile)
     kTGLDmicInfoChannels   = 3,   // interleaved S32_LE channels in the ring: MSI 2, Acer 2, legacy 4
     kTGLDmicInfoRingBytes  = 4,   // capture ring size in bytes (65536); map type kTGLDmicRingMemoryType

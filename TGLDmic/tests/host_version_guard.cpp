@@ -74,6 +74,9 @@ int main() {
     const Inputs acer       {Family::AlderLake, false, false, true, true,  InterfaceInfo::kFwUnchecked};
     const Inputs adlObs     {Family::AlderLake, false, false, false, false, InterfaceInfo::kFwUnchecked};
     static_assert(!MsiDmic::ipc3ScriptAvailable, "test expects the IPC3 script to be pending (task 13.3)");
+    // Task 10.4 added kTGLDmicStateFailed: interface version 3. A v2 kext or
+    // HAL (the task 9.4 build) is a mixed install and is refused below.
+    static_assert(kTGLDmicInterfaceVersion == 3, "HAL guard expects interface version 3");
     const uint64_t v = kTGLDmicInterfaceVersion;
 
     // --- terminal classification ----------------------------------------------------
@@ -94,7 +97,7 @@ int main() {
 
     // --- registry check: before any open ---------------------------------------------
     assert(checkRegistry(true, v).open && checkRegistry(true, v).decision.result == Publish::Yes);
-    for (uint64_t other : {uint64_t(0), uint64_t(1), v + 1, uint64_t(0xffffffff)}) {
+    for (uint64_t other : {uint64_t(0), uint64_t(1), uint64_t(2), v + 1, uint64_t(0xffffffff)}) {
         const RegistryCheck rc = checkRegistry(true, other);
         assert(!rc.open && rc.decision.result == Publish::InfoInvalid && rc.decision.info == InfoStatus::VersionMismatch);
     }
