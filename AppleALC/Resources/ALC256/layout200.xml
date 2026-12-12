@@ -9,19 +9,31 @@
 				<integer>283902550</integer>
 			</array>
 			<key>Headphone</key>
-			<dict/>
+			<dict>
+				<key>DefaultVolume</key>
+				<integer>4292870144</integer>
+				<key>Headset_dBV</key>
+				<integer>3239051264</integer>
+			</dict>
 			<key>Inputs</key>
 			<array>
 				<string>Mic</string>
 			</array>
 			<key>IntSpeaker</key>
-			<dict/>
+			<dict>
+				<key>AmpPostDelay</key>
+				<integer>150</integer>
+				<key>AmpPreDelay</key>
+				<integer>150</integer>
+				<key>MaximumBootBeepValue</key>
+				<integer>64</integer>
+			</dict>
 			<key>Mic</key>
 			<dict/>
 			<key>Outputs</key>
 			<array>
-				<string>IntSpeaker</string>
 				<string>Headphone</string>
+				<string>IntSpeaker</string>
 			</array>
 			<key>PathMapID</key>
 			<integer>200</integer>
