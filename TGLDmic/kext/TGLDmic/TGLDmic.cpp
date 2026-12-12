@@ -2,6 +2,7 @@
 #include "Regs.hpp"
 #include "EnhancedChecks.hpp"
 #include "MsiDmicProfile.hpp"
+#include "Lifecycle.hpp"
 #include "TGLDmicShared.h"
 #include <IOKit/IOLib.h>
 #include <libkern/version.h>
@@ -381,6 +382,12 @@ bool TGLDmic::start(IOService *provider) {
         // to task 8.5, so NO DSP/HDA/firmware write happens here (Req 7.4).
         matchMsiProfile();
         setProperty("MsiProfileMatched", msiCandidate);
+        // MSI on-demand capture service (task 8.6): opt-in with -tgldmicmsisvc,
+        // mirroring the Acer -tgldmicadlsvc. The service may run only on a matched
+        // MSI board (Req 7.1/7.3/7.4). Whether it actually powers the DSP is a
+        // further gate: MsiDmic::ipc3ScriptAvailable (task 13.3). Mutually
+        // exclusive with the one-shot capture arg, as adlService is with adlCapture.
+        msiService = msiCandidate && bootArg("-tgldmicmsisvc") && !bootArg("-tgldmicmsicap");
         if (msiCandidate) {
             // PDM endpoint advertises 16-bit; the SOF IPC3 host pipeline widens
             // to S32_LE (frameBytes 8) — task 8.5, evidence/dmic-params.md.
@@ -393,20 +400,31 @@ bool TGLDmic::start(IOService *provider) {
             setProperty("MsiFirmwareCandidate", MsiDmic::firmwareName);
             setProperty("MsiFirmwareBytes", (unsigned long long)MsiDmic::firmwareBytes, 32);
             setProperty("MsiFirmwareSha256", MsiDmic::firmwareSha256);
-            setProperty("MsiCaptureReady", false);   // IPC3 pipeline pending task 8.5
+            // The on-demand capture lifecycle (task 8.6) is wired, but the DSP
+            // bring-up stays gated on the IPC3 script (task 13.3). Report ready
+            // == false while the script is pending.
+            setProperty("MsiCaptureReady", MsiDmic::ipc3ScriptAvailable);
+            setProperty("MsiServiceEnabled", msiService);
+            setProperty("MsiIpc3ScriptAvailable", MsiDmic::ipc3ScriptAvailable);
             LOG("MSI Modern 14 C12MO identity matched (subsystem 0x%08x, NHLT EP0 PDM 2ch/48k); "
-                "profile recorded, capture deferred to task 8.5 - observer only, no DSP/HDA writes",
-                pci->configRead32(0x2C));
+                "service %s, capture %s",
+                pci->configRead32(0x2C),
+                msiService ? "enabled (-tgldmicmsisvc)" : "observer (no -tgldmicmsisvc)",
+                MsiDmic::ipc3ScriptAvailable ? "ready" : "pending IPC3 script (task 13.3) - no DSP/HDA writes");
         }
 
-        if (!adlBootOnly) {
-            // Neither Acer nor an activatable MSI capture profile: no DSP/HDA/
+        if (!adlBootOnly && !msiService) {
+            // Neither the Acer profile nor an opted-in MSI service: no DSP/HDA/
             // firmware write. Report the (possibly unmatched) identity (Req 7.4).
             LOG("Alder Lake: PCI-only observer; firmware and capture disabled%s",
-                msiCandidate ? " (MSI profile matched; capture pending task 8.5)" : "");
+                msiCandidate ? " (MSI profile matched; enable with -tgldmicmsisvc, capture pending task 13.3)" : "");
             return true;
         }
-        LOG("Alder Lake: %s", adlService ? "experimental CoreAudio service, on-demand DSP" : adlCapture ? "one-shot stereo capture" : "boot-only experiment");
+        if (adlBootOnly)
+            LOG("Alder Lake: %s", adlService ? "experimental CoreAudio service, on-demand DSP" : adlCapture ? "one-shot stereo capture" : "boot-only experiment");
+        else
+            LOG("MSI Modern 14 C12MO: on-demand DSP capture service; capture %s",
+                MsiDmic::ipc3ScriptAvailable ? "ready" : "pending IPC3 script (task 13.3), no DSP/HDA writes until it lands");
     }
     readDsp = bootArg("-tgldmicdsp");
     captureRequested = bootArg("-tgldmiccap");
@@ -422,6 +440,16 @@ bool TGLDmic::start(IOService *provider) {
         captureRequested = adlCapture && !adlService;
         bootRequested = !adlService;
         bootDelaySec = 60; // observe candidate streams before the one-shot ROM test
+    }
+    if (msiService) {
+        // On-demand DSP only (task 8.6, Req 8.12): no boot-time or background DSP
+        // boot and no one-shot capture. The DSP is powered solely on a client
+        // capture request via gatedStart, and only once the IPC3 script lands.
+        readDsp = keepRunning = false;
+        serviceMode = true;
+        captureRequested = false;
+        bootRequested = false;
+        bootDelaySec = 60;
     }
 
     LOG("TGLDmic v%s on %s (Darwin %d.%d), dsp-reads=%s, dsp-boot=%s%s",
@@ -457,7 +485,9 @@ bool TGLDmic::start(IOService *provider) {
             timer->setTimeoutMS(kPollMs);
     }
     publish();
-    if (!adlBootOnly || (adlService && gate && timer)) registerService();
+    // On-demand services (Acer, MSI) are published only with a working gate +
+    // timer, so a user client can never reach an ungated lifecycle.
+    if ((!adlBootOnly && !msiService) || ((adlService || msiService) && gate && timer)) registerService();
     return true;
 }
 
@@ -522,6 +552,13 @@ void TGLDmic::publish() {
         setProperty("PowerHold", pmState == 1);
         if (adlService) {
             setProperty("ADLServiceAllowed", true);
+            setProperty("CaptureQuarantined", captureQuarantined || loaderQuarantined);
+            if (captureResult[0]) setProperty("CaptureResult", captureResult);
+        }
+        if (msiService) {
+            setProperty("MsiServiceAllowed", true);
+            setProperty("MsiCaptureReady", MsiDmic::ipc3ScriptAvailable);
+            setProperty("MsiCapturePending", !MsiDmic::ipc3ScriptAvailable);
             setProperty("CaptureQuarantined", captureQuarantined || loaderQuarantined);
             if (captureResult[0]) setProperty("CaptureResult", captureResult);
         }
@@ -600,8 +637,8 @@ IOReturn TGLDmic::gatedShutdown(OSObject *o, void *, void *, void *, void *) {
     auto self = OSDynamicCast(TGLDmic, o);
     if (!self) return kIOReturnBadArgument;
     if (self->loaderQuarantined || self->captureQuarantined) return kIOReturnNotReady; // do not free/modify suspect DMA during teardown
-    if (self->adlService) {
-        self->finishAcerService();
+    if (self->adlService || self->msiService) {
+        if (self->adlService) self->finishAcerService(); else self->finishMsiService();
         if (self->captureQuarantined) return kIOReturnNotReady;
         self->startCount = 0;
         self->releaseCaptureBuffers();
@@ -616,7 +653,9 @@ IOReturn TGLDmic::gatedShutdown(OSObject *o, void *, void *, void *, void *) {
 }
 
 void TGLDmic::stop(IOService *provider) {
-    if (platformFamily == kPlatformAlderLake && !adlBootOnly) {
+    // PCI-only observers never created a gate, timer or mapping. An MSI service
+    // did (task 8.6), so it takes the full shutdown below like the Acer profile.
+    if (platformFamily == kPlatformAlderLake && !adlBootOnly && !msiService) {
         super::stop(provider);
         return;
     }

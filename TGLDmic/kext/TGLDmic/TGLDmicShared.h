@@ -17,6 +17,10 @@ enum {
     kTGLDmicStateDspUp     = 1u << 0,
     kTGLDmicStateStreaming = 1u << 1,
     kTGLDmicStateService   = 1u << 2,
+    // Informational: the service is up but capture bring-up is pending the MSI
+    // live-trace IPC3 script (task 13.3). No DSP/HDA write occurs in this state.
+    // Additive and backward compatible (interface version unchanged).
+    kTGLDmicStatePending   = 1u << 3,
 };
 
 #define kTGLDmicInterfaceVersion 1

@@ -5,7 +5,10 @@
 #include "Regs.hpp"
 #include "IpcReplay.hpp"
 #include "AcerDmicProfile.hpp"
+#include "MsiDmicProfile.hpp"
 #include "EnhancedChecks.hpp"
+#include "Lifecycle.hpp"
+#include "TGLDmicShared.h"
 #include <IOKit/IOLib.h>
 #include <kern/clock.h>
 
@@ -50,7 +53,7 @@ bool TGLDmic::ipcSend(const uint32_t *msg, uint32_t words, uint32_t *reply, uint
     for (uint32_t i = 0; i < words; i++) dw32(DSP::MBOX_DOWN + 4 * i, msg[i]);
     dw32(DSP::HIPCIDR, DSP::IPC_BUSY);
     uint32_t a = 0;
-    for (uint32_t t = 0; t < 500000; t += 10) {
+    for (uint32_t t = 0; t < Lifecycle::kIpcReplyTimeoutUs; t += 10) {   // 500 ms (stop budget, Req 8.3)
         a = d32(DSP::HIPCIDA);
         if (a == 0xFFFFFFFF) return false;
         if (a & DSP::IPC_DONE) break;
@@ -81,7 +84,7 @@ bool TGLDmic::replay(const IpcMsg *list, uint32_t count, const char *phase) {
             buf[kPcmParamPhy] = (uint32_t)ptBuf.iova;
             buf[kPcmParamPages] = PAGES;
             buf[kPcmParamSize] = RING_BYTES;
-            buf[kPcmParamTagCh] = ((adlCapture ? AcerDmic::channels : 4u) << 16) | capStreamTag;
+            buf[kPcmParamTagCh] = ((adlCapture ? AcerDmic::channels : msiService ? MsiDmic::channels : 4u) << 16) | capStreamTag;
             buf[kPcmParamPeriod] = PERIOD_BYTES;
         }
         if (!ipcSend(buf, m.words, reply, 5)) {
@@ -168,7 +171,11 @@ bool TGLDmic::dspAlive(bool logReason) {
 
 // Host stream prepare + IPC setup + host DMA run + IPC trigger start (hda_dsp_pcm_hw_params/trigger order)
 bool TGLDmic::pipelineStart() {
-    if (platformFamily == kPlatformAlderLake) return adlService && startAcerService();
+    if (platformFamily == kPlatformAlderLake) {
+        if (adlService) return startAcerService();
+        if (msiService) return startMsiService();
+        return false;
+    }
     if (streaming) return true;
     const uint32_t idx = capInIndex, sd = sdOffset(idx);
     // Refuse only if the HDA driver itself is running this descriptor right now (RUN set while it is
@@ -198,6 +205,7 @@ bool TGLDmic::pipelineStart() {
 // IPC trigger stop, host DMA stop, PCM free, free widgets, release the descriptor (hda_dsp_pcm_trigger/hw_free)
 void TGLDmic::pipelineStop() {
     if (adlService) { stopAcerService(); return; }
+    if (msiService) { stopMsiService(); return; }
     const uint32_t idx = capInIndex, sd = sdOffset(idx);
     if (triggered && dsp) replay(kIpc_stop, 1, "stop");
     w32(sd, r32(sd) & ~(HDA::SD_CTL_RUN | SD_CTL_INT_MASK));
@@ -214,37 +222,81 @@ void TGLDmic::pipelineStop() {
 }
 
 // ---------------- Phase 4 service API ----------------
+// Lifecycle.hpp adapter: each Ops step is the hardware helper the gated entry
+// points always used, dispatched by profile (Acer service, MSI service, legacy).
+// The ordering, refcount and rollback live in Lifecycle::start / clientStop and
+// are host-tested (tests/host_lifecycle.cpp).
+struct TGLDmic::ServiceOps {
+    TGLDmic *self;
+    bool powered {false};
+    bool streaming() const { return self->streaming; }
+    // Hold power first: this wakes the HDA driver, which takes the controller out of reset.
+    bool powerUp() { powered = self->holdPower(); return powered && self->tryInit(); }
+    void releasePower() { self->releasePower(); }
+    bool firmwareRunning() { return self->dspAlive(true); }
+    bool bootFirmware() {
+        self->LOG("svc: DSP not running - booting");
+        self->keepRunning = true;
+        return self->bootDsp();                 // MSI: firmware SHA-256 gate (task 8.4) inside
+    }
+    void abandonBoot() { self->keepRunning = false; if (!self->loaderQuarantined) self->releasePower(); }
+    void claimDsp() {
+        if (self->adlService) self->adlDspOwned = true;
+        if (self->msiService) self->msiDspOwned = true;
+    }
+    bool startPipeline() { return self->pipelineStart(); }
+    void rollback() {
+        if (self->adlService) self->finishAcerService();
+        else if (self->msiService) self->finishMsiService();
+        else { self->corePowerDown(); self->gating(true); self->keepRunning = false; self->releasePower(); }
+    }
+    // Last client: stop the pipeline and DMA (bounded, Req 8.3), power the DSP
+    // down to its idle state and let the controller idle again (Req 8.4).
+    void finish() {
+        if (self->adlService) { self->finishAcerService(); return; }
+        if (self->msiService) { self->finishMsiService(); return; }
+        if (self->streaming || self->setupDone) self->pipelineStop();
+        self->corePowerDown();
+        self->gating(true);
+        self->keepRunning = false;
+        self->releasePower();
+    }
+};
+
 IOReturn TGLDmic::gatedStart(OSObject *o, void *, void *, void *, void *) {
     auto self = OSDynamicCast(TGLDmic, o);
     if (!self) return kIOReturnBadArgument;
-    if (!self->serviceMode || (self->platformFamily == kPlatformAlderLake && !self->adlService)) return kIOReturnUnsupported;
-    if (self->adlService && (self->captureQuarantined || self->loaderQuarantined || !self->ready || self->samples < 15)) return kIOReturnNotReady;
-    if (self->adlService && self->startCount) return kIOReturnExclusiveAccess;
-    if (self->startCount++ > 0 && self->streaming) return kIOReturnSuccess;
-    // Hold power first: this wakes the HDA driver, which takes the controller out of reset.
-    bool powered = self->holdPower();
-    if (!powered || !self->tryInit()) {
-        self->startCount--;
-        if (self->startCount == 0) self->releasePower();
-        self->LOG("svc: start refused (%s)", powered ? "controller registers not readable" : "controller did not come out of reset/D3");
-        return kIOReturnNotReady;
+    const Lifecycle::GateIn in = {
+        self->serviceMode, self->platformFamily == kPlatformAlderLake, self->adlService, self->msiService,
+        MsiDmic::ipc3ScriptAvailable, self->captureQuarantined || self->loaderQuarantined, self->ready,
+        self->samples >= Lifecycle::kMinObservedSamples,
+    };
+    ServiceOps ops {self};
+    const Lifecycle::StartOutcome out = Lifecycle::clientStart(ops, in, self->startCount);
+    switch (out.gate) {
+        case Lifecycle::Gate::Unsupported: return kIOReturnUnsupported;
+        // MSI capture bring-up waits for the live-trace IPC3 script (task 13.3).
+        // Refused BEFORE any power hold or DSP/HDA/firmware access, refcount
+        // untouched; the pending state is published (Req 8.1, 8.12).
+        case Lifecycle::Gate::PendingIpc3: self->reportMsiPending(); return kIOReturnUnsupported;
+        case Lifecycle::Gate::NotReady: return kIOReturnNotReady;
+        case Lifecycle::Gate::Busy: return kIOReturnExclusiveAccess;
+        case Lifecycle::Gate::Proceed: break;
     }
-    if (!self->dspAlive(true)) {
-        self->LOG("svc: DSP not running - booting");
-        self->keepRunning = true;
-        if (!self->bootDsp()) {
-            self->startCount--;
-            if (self->startCount == 0) { self->keepRunning = false; if (!self->loaderQuarantined) self->releasePower(); }
+    switch (out.result) {
+        case Lifecycle::StartResult::Joined: return kIOReturnSuccess;
+        case Lifecycle::StartResult::PowerFailed:
+            self->LOG("svc: start refused (%s)", ops.powered ? "controller registers not readable" : "controller did not come out of reset/D3");
+            return kIOReturnNotReady;
+        case Lifecycle::StartResult::BootFailed:
             self->publish();
             return kIOReturnNoDevice;
-        }
+        case Lifecycle::StartResult::NotStarted:
+        case Lifecycle::StartResult::Streaming:
+        case Lifecycle::StartResult::PipelineFailed:
+            break;
     }
-    if (self->adlService) self->adlDspOwned = true;
-    bool ok = self->pipelineStart();
-    if (!ok && --self->startCount == 0) {
-        if (self->adlService) self->finishAcerService();
-        else { self->corePowerDown(); self->gating(true); self->keepRunning = false; self->releasePower(); }
-    }
+    const bool ok = out.result == Lifecycle::StartResult::Streaming;
     self->LOG("svc: start (clients %u) -> %s", self->startCount, ok ? "streaming" : self->captureResult);
     self->publish();
     return ok ? kIOReturnSuccess : kIOReturnIOError;
@@ -253,22 +305,14 @@ IOReturn TGLDmic::gatedStart(OSObject *o, void *, void *, void *, void *) {
 IOReturn TGLDmic::gatedStop(OSObject *o, void *, void *, void *, void *) {
     auto self = OSDynamicCast(TGLDmic, o);
     if (!self) return kIOReturnBadArgument;
-    if (self->startCount == 0) return kIOReturnSuccess;
-    if (--self->startCount == 0) {
-        // Last client: stop the pipeline, power the DSP down cleanly, let the controller idle again.
-        if (self->adlService) {
-            self->finishAcerService();
-            self->publish();
-            return self->captureQuarantined ? kIOReturnIOError : kIOReturnSuccess;
-        }
-        if (self->streaming || self->setupDone) self->pipelineStop();
-        self->corePowerDown();
-        self->gating(true);
-        self->keepRunning = false;
-        self->releasePower();
-        self->LOG("svc: stopped (no clients), DSP powered down, power released");
+    ServiceOps ops {self};
+    if (Lifecycle::clientStop(ops, self->startCount) != Lifecycle::StopResult::TornDown) return kIOReturnSuccess;
+    if (self->adlService || self->msiService) {
         self->publish();
+        return self->captureQuarantined ? kIOReturnIOError : kIOReturnSuccess;
     }
+    self->LOG("svc: stopped (no clients), DSP powered down, power released");
+    self->publish();
     return kIOReturnSuccess;
 }
 
@@ -276,8 +320,8 @@ IOReturn TGLDmic::gatedStop(OSObject *o, void *, void *, void *, void *) {
 IOReturn TGLDmic::gatedPowerLost(OSObject *o, void *, void *, void *, void *) {
     auto self = OSDynamicCast(TGLDmic, o);
     if (!self) return kIOReturnBadArgument;
-    if (self->adlService) {
-        self->finishAcerService();
+    if (self->adlService || self->msiService) {
+        if (self->adlService) self->finishAcerService(); else self->finishMsiService();
         self->publish();
         return kIOReturnSuccess;
     }
@@ -318,7 +362,7 @@ IOReturn TGLDmic::clientStart() { return gate ? gate->runAction(gatedStart) : kI
 IOReturn TGLDmic::clientStop()  { return gate ? gate->runAction(gatedStop) : kIOReturnNotReady; }
 
 IOReturn TGLDmic::readPosition(uint64_t *dpibBytes, uint64_t *hostTime, uint64_t *gen) {
-    if (adlService) return gate ? gate->runAction(gatedPosition, dpibBytes, hostTime, gen) : kIOReturnNotReady;
+    if (adlService || msiService) return gate ? gate->runAction(gatedPosition, dpibBytes, hostTime, gen) : kIOReturnNotReady;
     if (!streaming || !hda || !memoryDecoded() || !inD0()) return kIOReturnNotReady;
     uint32_t d = r32(VS_DPIB_BASE + VS_DPIB_STRIDE * capInIndex);
     *hostTime = mach_absolute_time();
@@ -329,7 +373,9 @@ IOReturn TGLDmic::readPosition(uint64_t *dpibBytes, uint64_t *hostTime, uint64_t
 }
 
 IOMemoryDescriptor *TGLDmic::ringMemory() {
-    if (!serviceMode || (platformFamily == kPlatformAlderLake && !adlService)) return nullptr;
+    if (!serviceMode || (platformFamily == kPlatformAlderLake && !adlService && !msiService)) return nullptr;
+    // No capture DMA allocation for an MSI service that cannot start (task 8.6).
+    if (msiStartPending()) return nullptr;
     if (!gate || gate->runAction(gatedEnsureBuffers) != kIOReturnSuccess) return nullptr;
     if (!ringBuf.mem) return nullptr;
     ringBuf.mem->retain();
@@ -337,7 +383,9 @@ IOMemoryDescriptor *TGLDmic::ringMemory() {
 }
 
 uint32_t TGLDmic::stateBits() {
-    return (dspAlive() ? 1u : 0u) | (streaming ? 2u : 0u) | (serviceMode ? 4u : 0u);
+    return (dspAlive() ? kTGLDmicStateDspUp : 0u) | (streaming ? kTGLDmicStateStreaming : 0u) |
+           (serviceMode ? kTGLDmicStateService : 0u) |
+           (msiStartPending() ? kTGLDmicStatePending : 0u);
 }
 
 bool TGLDmic::captureTest() {
@@ -529,10 +577,76 @@ bool TGLDmic::captureAcer() {
 }
 
  
+// ---------------- On-demand capture service, parameterized by profile (task 8.6) ----
+// One implementation for the Acer and MSI services; each passes its IPC3 script.
+// Acer: the hardware-proven RC1 sequence. MSI: pending the live trace (task 13.3),
+// so its descriptor is empty and available() is false.
+namespace {
+constexpr DmicServiceScript kAcerScript = {
+    "acer",
+    AcerDmic::setup, COUNT(AcerDmic::setup), AcerDmic::start, COUNT(AcerDmic::start),
+    AcerDmic::stop, COUNT(AcerDmic::stop), AcerDmic::teardown, COUNT(AcerDmic::teardown),
+    "acer-service-setup", "acer-service-start", "acer-service-stop", "acer-service-free", "acer-service-teardown",
+};
+// MSI IPC3 script: DEFERRED to the live MSI trace (task 13.3), never fabricated
+// or Acer-copied (MsiDmicProfile.hpp). Fill these from the captured MsiDmic
+// arrays and flip MsiDmic::ipc3ScriptAvailable together.
+constexpr DmicServiceScript kMsiScript = {
+    "msi",
+    nullptr, 0, nullptr, 0, nullptr, 0, nullptr, 0,
+    "msi-service-setup", "msi-service-start", "msi-service-stop", "msi-service-free", "msi-service-teardown",
+};
+static_assert(kAcerScript.available(), "Acer service script must be complete");
+static_assert(kMsiScript.available() == MsiDmic::ipc3ScriptAvailable,
+              "MsiDmic::ipc3ScriptAvailable must match the wired MSI service script");
+// Requirement 8.3: trigger-stop + DMA stop/reset fit the 2 s stop budget.
+static_assert(Lifecycle::stopFitsBudget(Lifecycle::kTriggerStopMsgs), "pipeline stop exceeds 2 s budget");
+}
+
 // RC2: reuse the hardware-proven RC1 IPC sequence, retain the mapped ring across sessions.
 bool TGLDmic::startAcerService() {
     if (streaming) return true;
-    if (!adlService || !adlDspOwned || !dspAlive() || !memoryDecoded() || !inD0() ||
+    return adlService && startService(kAcerScript, adlDspOwned);
+}
+bool TGLDmic::stopAcerService() { return stopService(kAcerScript); }
+void TGLDmic::finishAcerService() { finishService(kAcerScript, adlDspOwned); }
+
+bool TGLDmic::msiStartPending() const {
+    return msiService && !Lifecycle::msiStartAllowed(MsiDmic::ipc3ScriptAvailable);
+}
+
+// Publish the "pending IPC3 script" state without touching the DSP or HDA.
+// Logged once so repeated client starts do not spam the log.
+void TGLDmic::reportMsiPending() {
+    captureState = 0;
+    snprintf(captureResult, sizeof(captureResult),
+             "PENDING MSI IPC3 capture script (task 13.3); no DSP/HDA write");
+    setProperty("MsiCaptureReady", false);
+    setProperty("MsiCapturePending", true);
+    if (!msiPendingLogged) {
+        LOG("msi: capture requested but IPC3 script pending (task 13.3) - "
+            "refusing before any DSP/HDA write (service stays idle, DSP not powered)");
+        msiPendingLogged = true;
+    }
+    publish();
+}
+
+// MSI service = the shared service with the MSI script. gatedStart refuses a
+// pending MSI start before any power hold; the checks here are defense in depth
+// so no caller can reach a DSP/HDA write without the script (Req 8.1, 8.12).
+bool TGLDmic::startMsiService() {
+    if (!msiService) return false;
+    if (msiStartPending() || !kMsiScript.available()) { reportMsiPending(); return false; }
+    return startService(kMsiScript, msiDspOwned);
+}
+bool TGLDmic::stopMsiService() { return stopService(kMsiScript); }
+void TGLDmic::finishMsiService() { finishService(kMsiScript, msiDspOwned); }
+
+// First client: select an idle descriptor, run the profile's IPC3 setup, start
+// capture DMA, trigger, and require DPIB progress before reporting streaming.
+bool TGLDmic::startService(const DmicServiceScript &s, bool dspOwned) {
+    if (streaming) return true;
+    if (!s.available() || !dspOwned || !dspAlive() || !memoryDecoded() || !inD0() ||
         !hda || !bar0 || !ppOffset || captureQuarantined || loaderQuarantined) return false;
     uint32_t idx = UINT32_MAX;
     for (uint32_t n=numIn; n>0; --n) {
@@ -555,11 +669,11 @@ bool TGLDmic::startAcerService() {
     bzero(ringBuf.virt,ringBuf.size); ringBuf.sync(); bzero(ptBuf.virt,ptBuf.size);
     captureOwned=true;
     if (!prepareCaptureStream(idx,capStreamTag)) return false;
-    if (!replay(AcerDmic::setup,COUNT(AcerDmic::setup),"acer-service-setup")) return false;
+    if (!replay(s.setup,s.setupCount,s.phaseSetup)) return false;
     setupDone=true;
     w32(sd,r32(sd)|HDA::SD_CTL_RUN);
     if (!pollHda(sd,HDA::SD_CTL_RUN,HDA::SD_CTL_RUN,5000)) { capFail("capture RUN",idx); return false; }
-    if (!replay(AcerDmic::start,COUNT(AcerDmic::start),"acer-service-start")) return false;
+    if (!replay(s.start,s.startCount,s.phaseStart)) return false;
     triggered=true;
     // Require actual DMA progress before publishing streaming.
     uint32_t dpib=VS_DPIB_BASE+VS_DPIB_STRIDE*idx, initial=r32(dpib);
@@ -574,24 +688,28 @@ bool TGLDmic::startAcerService() {
     if (!moved) { capFail("DMA did not start",idx); return false; }
     generation++; streaming=true; captureState=1;
     snprintf(captureResult,sizeof(captureResult),"OK continuous stereo DMA");
-    LOG("acer: continuous capture started, stream %u tag %u",idx,capStreamTag);
+    LOG("%s: continuous capture started, stream %u tag %u",s.tag,idx,capStreamTag);
     return true;
 }
 
-bool TGLDmic::stopAcerService() {
+// Last client: IPC trigger-stop, then stop/reset capture DMA. Both steps are
+// bounded polls that fit the 2 s budget (Lifecycle::stopFitsBudget, Req 8.3);
+// a DSP that does not answer the trigger-stop cannot delay the DMA stop past
+// one IPC timeout. Resource release (PCM_FREE + teardown) follows the stop.
+bool TGLDmic::stopService(const DmicServiceScript &s) {
     streaming=false;
     if (!captureOwned) return !captureQuarantined;
     const uint32_t idx=capInIndex, sd=sdOffset(idx);
-    if (!memoryDecoded() || !inD0() || !(r32(HDA::GCTL)&1) || r32(sd)==UINT32_MAX) {
+    if (!s.available() || !memoryDecoded() || !inD0() || !(r32(HDA::GCTL)&1) || r32(sd)==UINT32_MAX) {
         captureQuarantined=true; capFail("HDA unavailable; DMA retained",idx); return false;
     }
-    if (triggered && dspAlive()) replay(AcerDmic::stop,1,"acer-service-stop");
+    if (triggered && dspAlive()) replay(s.stop,Lifecycle::kTriggerStopMsgs,s.phaseStop);
     if (!streamStopReset(sd)) {
         captureQuarantined=true; capFail("DMA stop failed; reboot required",idx); return false;
     }
     if (setupDone && dspAlive()) {
-        replay(AcerDmic::stop+1,1,"acer-service-free");
-        replay(AcerDmic::teardown,COUNT(AcerDmic::teardown),"acer-service-teardown");
+        replay(s.stop+Lifecycle::kTriggerStopMsgs,1,s.phaseFree);
+        replay(s.teardown,s.teardownCount,s.phaseTeardown);
     }
     w32(sd+HDA::SD_BDPL,0); w32(sd+HDA::SD_BDPU,0);
     w32(sd,r32(sd)&~SD_TAG_MASK);
@@ -604,10 +722,14 @@ bool TGLDmic::stopAcerService() {
     return true;
 }
 
-void TGLDmic::finishAcerService() {
+// Last client / failed start / sleep / shutdown: stop the pipeline and DMA,
+// then put the DSP in the lowest power state the base supports (core 0 off,
+// CPA clear, clock gating re-enabled) and drop the controller power hold so
+// the HDA driver may idle the controller (Req 8.4).
+void TGLDmic::finishService(const DmicServiceScript &s, bool &dspOwned) {
     if (captureQuarantined || loaderQuarantined) return;
-    if (!stopAcerService()) return;
-    if (adlDspOwned) {
+    if (!stopService(s)) return;
+    if (dspOwned) {
         if (!memoryDecoded() || !inD0() || !dspAlive()) {
             captureQuarantined=true; capFail("DSP ownership lost; reboot required",0); return;
         }
@@ -616,7 +738,7 @@ void TGLDmic::finishAcerService() {
             captureQuarantined=true; capFail("DSP power down failed",0); return;
         }
         gating(true);
-        adlDspOwned=false;
+        dspOwned=false;
     }
     if (ringBuf.virt) { bzero(ringBuf.virt,ringBuf.size); ringBuf.sync(); }
     keepRunning=false; bootState=0; releasePower();
