@@ -41,6 +41,105 @@ constexpr InfoStatus checkInfo(const uint64_t *info, uint32_t count) {
          : InfoStatus::Ok;
 }
 
+// --- Device publication and format (task 9.1, Requirements 8.2, 8.8, 8.9) -----
+// Pure parts of the CoreAudio device the HAL publishes: the device UID, the
+// stream format derived from the getInfo reply, and the publish decision taken
+// from the capability flags. TGLDmicDriver.cpp turns these into CoreAudio
+// properties; tests/host_publish.cpp checks them without CoreAudio.
+//
+// Device UID (Req 8.8): a fixed string per profile, never derived from an
+// IORegistry entry ID, a PID or the time, so it is the same on every boot and
+// after every wake. The profiles upstream shipped (legacy, Acer) keep the
+// upstream UID, so existing installs keep their CoreAudio settings and the
+// upstream tools that look the device up by UID. A profile added by this port
+// is the base plus its kTGLDmicProfile* id: MSI (id 3) is
+// "TGLDmic_InternalMic_P3_UID". evidence/dmic-hal.md records the values.
+#define kTGLDmicDeviceUIDUpstream      "TGLDmic_InternalMic_UID"
+#define kTGLDmicDeviceModelUIDUpstream "TGLDmic_InternalMic_ModelUID"
+#define kTGLDmicDeviceUIDMsi           "TGLDmic_InternalMic_P3_UID"
+#define kTGLDmicDeviceModelUIDMsi      "TGLDmic_InternalMic_P3_ModelUID"
+static_assert(kTGLDmicProfileMsi == 3, "kTGLDmicDeviceUIDMsi embeds the MSI profile id 3");
+constexpr const char *deviceUID(uint64_t profile) {
+    return profile == kTGLDmicProfileLegacy || profile == kTGLDmicProfileAcer ? kTGLDmicDeviceUIDUpstream
+         : profile == kTGLDmicProfileMsi ? kTGLDmicDeviceUIDMsi : nullptr;
+}
+constexpr const char *deviceModelUID(uint64_t profile) {
+    return profile == kTGLDmicProfileLegacy || profile == kTGLDmicProfileAcer ? kTGLDmicDeviceModelUIDUpstream
+         : profile == kTGLDmicProfileMsi ? kTGLDmicDeviceModelUIDMsi : nullptr;
+}
+
+// Stream format (Req 8.2). The device always has kDeviceChannels channels at the
+// rate the driver reports (48000 Hz; checkInfo rejects any other). The physical
+// sample format is the ring's: signed little-endian integer with
+// frameBytes * 8 / channels bits (S32_LE, 32 bits for every profile). Mic pair A
+// (ring ch0/ch1) feeds the two device channels; a 4ch legacy ring is folded to
+// 2 in the HAL (channel mode), so its device frame is 8 bytes, not 16.
+constexpr uint32_t kDeviceChannels = 2;
+struct DeviceFormat {
+    bool     valid;
+    uint32_t rate;               // Hz, from kTGLDmicInfoRate
+    uint32_t channels;           // device channels (kDeviceChannels)
+    uint32_t bitsPerChannel;     // from kTGLDmicInfoFrameBytes / kTGLDmicInfoChannels
+    uint32_t bytesPerFrame;      // device frame: channels * bitsPerChannel / 8
+    uint32_t sourceChannels;     // ring channels, from kTGLDmicInfoChannels
+    uint32_t sourceFrameBytes;   // ring frame, from kTGLDmicInfoFrameBytes
+    uint32_t ringFrames;         // kTGLDmicInfoRingBytes / kTGLDmicInfoFrameBytes
+};
+constexpr DeviceFormat deviceFormat(const uint64_t *info, uint32_t count) {
+    DeviceFormat f {};
+    if (checkInfo(info, count) != InfoStatus::Ok) return f;
+    f.rate             = (uint32_t)info[kTGLDmicInfoRate];
+    f.sourceChannels   = (uint32_t)info[kTGLDmicInfoChannels];
+    f.sourceFrameBytes = (uint32_t)info[kTGLDmicInfoFrameBytes];
+    f.ringFrames       = (uint32_t)(info[kTGLDmicInfoRingBytes] / info[kTGLDmicInfoFrameBytes]);
+    f.bitsPerChannel   = f.sourceFrameBytes * 8 / f.sourceChannels;
+    f.channels         = kDeviceChannels;
+    f.bytesPerFrame    = f.channels * f.bitsPerChannel / 8;
+    f.valid            = f.bitsPerChannel == 32;     // the HAL reads the ring as int32_t
+    return f;
+}
+constexpr bool sameFormat(const DeviceFormat &a, const DeviceFormat &b) {
+    return a.valid == b.valid && a.rate == b.rate && a.channels == b.channels &&
+           a.bitsPerChannel == b.bitsPerChannel && a.bytesPerFrame == b.bytesPerFrame &&
+           a.sourceChannels == b.sourceChannels && a.sourceFrameBytes == b.sourceFrameBytes &&
+           a.ringFrames == b.ringFrames;
+}
+
+// Publish decision (Req 8.2, 8.9). The HAL publishes its one input device only
+// for a driver that can capture: a valid reply (checkInfo), a known profile and
+// the capture-ready flag, with neither pending-IPC3 nor a firmware-integrity
+// failure. Otherwise it publishes no device, so no client ever records silence
+// from a device that cannot capture. The first three reasons come from the
+// IOKit probe in TGLDmicDriver.cpp; publishDecision covers the reply.
+enum class Publish {
+    Yes, NoService, OpenFailed, InfoCallFailed,
+    InfoInvalid, NoProfile, FirmwareFailed, PendingIpc3, NotCaptureReady, BadFormat
+};
+struct PublishDecision { Publish result; InfoStatus info; };
+constexpr PublishDecision publishDecision(const uint64_t *info, uint32_t count) {
+    const InfoStatus st = checkInfo(info, count);
+    if (st != InfoStatus::Ok) return {Publish::InfoInvalid, st};
+    const uint64_t caps = info[kTGLDmicInfoCaps];
+    return !deviceUID(info[kTGLDmicInfoProfile])   ? PublishDecision{Publish::NoProfile, st}
+         : (caps & kTGLDmicCapFirmwareFail)       ? PublishDecision{Publish::FirmwareFailed, st}
+         : (caps & kTGLDmicCapPendingIpc3)        ? PublishDecision{Publish::PendingIpc3, st}
+         : !(caps & kTGLDmicCapCaptureReady)      ? PublishDecision{Publish::NotCaptureReady, st}
+         : !deviceFormat(info, count).valid       ? PublishDecision{Publish::BadFormat, st}
+         : PublishDecision{Publish::Yes, st};
+}
+constexpr const char *publishName(Publish p) {
+    return p == Publish::Yes ? "publishing device"
+         : p == Publish::NoService ? "driver service not found"
+         : p == Publish::OpenFailed ? "user client refused (service not enabled or untrusted caller)"
+         : p == Publish::InfoCallFailed ? "getInfo call failed"
+         : p == Publish::InfoInvalid ? "getInfo reply rejected"
+         : p == Publish::NoProfile ? "no capture profile"
+         : p == Publish::FirmwareFailed ? "firmware integrity check failed"
+         : p == Publish::PendingIpc3 ? "capture pending the MSI IPC3 script (task 13.3)"
+         : p == Publish::NotCaptureReady ? "driver not capture-ready"
+         : "unsupported sample format";
+}
+
 inline float clip(float v) { return v > 1.f ? 1.f : v < -1.f ? -1.f : v; }
 inline void stereo(const int32_t *f, uint32_t channels, int mode, float gain, float *out) {
     const float scale = gain / 2147483648.f;
@@ -50,5 +149,20 @@ inline void stereo(const int32_t *f, uint32_t channels, int mode, float gain, fl
         l = (l + float(f[2])) * .5f; r = (r + float(f[3])) * .5f;
     }
     out[0] = clip(l * scale); out[1] = clip(r * scale);
+}
+// One device frame in the physical format (S32, kDeviceChannels channels) from
+// one ring frame: same channel selection as stereo(), gain applied in double
+// precision and saturated to the int32_t range. Gain 1 on a 2ch ring copies the
+// samples unchanged.
+inline int32_t saturate32(double v) {
+    return v >= 2147483647.0 ? INT32_MAX : v <= -2147483648.0 ? INT32_MIN : (int32_t)v;
+}
+inline void stereoS32(const int32_t *f, uint32_t channels, int mode, double gain, int32_t *out) {
+    double l = f[0], r = f[channels == 1 ? 0 : 1];
+    if (channels == 4 && mode == 1) { l = f[2]; r = f[3]; }
+    else if (channels == 4 && mode == 2) {
+        l = (l + f[2]) * .5; r = (r + f[3]) * .5;
+    }
+    out[0] = saturate32(l * gain); out[1] = saturate32(r * gain);
 }
 }
