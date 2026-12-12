@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copyright (c) 2026, TGLDmic contributors.
+// Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
 // Pure, hardware-free capture lifecycle shared by every TGLDmic profile (legacy
 // TGL/CML, Acer A515-57, MSI Modern 14 C12MO). Task 8.6, Requirements 8.1, 8.3,
 // 8.4, 8.12.

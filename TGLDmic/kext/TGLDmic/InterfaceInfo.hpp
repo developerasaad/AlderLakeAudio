@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copyright (c) 2026, TGLDmic contributors.
+// Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
 // Pure, hardware-free derivation of the getInfo contract fields (task 8.7,
 // Requirement 8.10). The layout, the interface version and the flag values
 // live in TGLDmicShared.h; this header only decides which values a given

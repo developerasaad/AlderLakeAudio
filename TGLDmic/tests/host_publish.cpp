@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copyright (c) 2026, TGLDmic contributors.
+// Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
 // Host check for the HAL device publication (task 9.1, Requirements 8.2, 8.8, 8.9).
 // Covers the pure parts in hal/EnhancedAudio.hpp: the device UID per profile,
 // the device format derived from the getInfo fields, the publish decision from

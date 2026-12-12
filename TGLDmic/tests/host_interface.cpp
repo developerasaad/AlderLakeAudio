@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copyright (c) 2026, TGLDmic contributors.
+// Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
 // Host check for the kext<->HAL interface contract (task 8.7, Requirement 8.10).
 // Compiles the shared header, the kext's getInfo field derivation
 // (InterfaceInfo.hpp, the code TGLDmic::profileId / capabilityBits /

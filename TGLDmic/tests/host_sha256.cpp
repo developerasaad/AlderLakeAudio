@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copyright (c) 2026, TGLDmic contributors.
+// Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
 // Host unit test for the kext's embedded SHA-256 (Sha256.hpp) used by the
 // firmware integrity gate (task 8.4, Req 7.6/7.7/7.8). Compiles the exact same
 // header the kernel uses and checks it against FIPS 180-4 known-answer vectors

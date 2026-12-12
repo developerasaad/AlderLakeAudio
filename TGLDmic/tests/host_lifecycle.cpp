@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copyright (c) 2026, TGLDmic contributors.
+// Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
 // Host test for the capture lifecycle (task 8.6, Requirements 8.1, 8.3, 8.4,
 // 8.12). Drives the same Lifecycle::clientStart / clientStop templates that
 // TGLDmic::gatedStart / gatedStop run in the kext, with a recording backend in

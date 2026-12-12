@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copyright (c) 2026, TGLDmic contributors.
+// Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
 // MSI Modern 14 C12MO (board MS-14J1): Intel Alder Lake-P cAVS 2.5 DSP, PDM DMIC.
 // Sibling of AcerDmicProfile.hpp (task 8.3, Requirements 7.1, 7.2, 7.9). The Acer
 // profile and its gate stay byte-for-byte unchanged; this is the MSI profile that
