@@ -7,6 +7,8 @@
 #include <IOKit/IOCommandGate.h>
 #include "DmaBuffer.hpp"
 #include "HdaAccess.hpp"
+#include "Lifecycle.hpp"
+#include "SleepWake.hpp"
 
 struct IpcMsg;   // IpcReplay.hpp
 namespace InterfaceInfo { struct Inputs; }   // InterfaceInfo.hpp (getInfo field derivation)
@@ -117,7 +119,7 @@ private:
     bool startService(const DmicServiceScript &s, bool dspOwned);
     bool stopService(const DmicServiceScript &s);
     void finishService(const DmicServiceScript &s, bool &dspOwned);
-    struct ServiceOps;              // Lifecycle.hpp adapter (Capture.cpp)
+    struct ServiceOps;              // Lifecycle.hpp / SleepWake.hpp adapter (Capture.cpp)
     static IOReturn gatedPosition(OSObject *, void *, void *, void *, void *);
     bool captureOwned {false};
     bool captureQuarantined {false};
@@ -249,16 +251,26 @@ private:
     static IOReturn gatedStop(OSObject *o, void *, void *, void *, void *);
     static IOReturn gatedEnsureBuffers(OSObject *o, void *, void *, void *, void *);
     static IOReturn gatedShutdown(OSObject *o, void *, void *, void *, void *);
-    static IOReturn gatedPowerLost(OSObject *o, void *, void *, void *, void *);
-    // Power management: TGLDmic is a PM child of the HDA PCI device. While a client records we hold
-    // "on" (state 1), so the HDA driver's idle D3 cannot reset the DSP mid-stream.
+    // System sleep (task 10.3, Req 9.6/9.7): run from setPowerState(0) when the
+    // power held by TGLDmic is taken away. Rules in SleepWake.hpp.
+    static IOReturn gatedSleep(OSObject *o, void *, void *, void *, void *);
+    Lifecycle::GateIn lifecycleGate() const;   // start-gate inputs (also select the SleepWake::Mode)
+    bool captureActive() const { return streaming || setupDone || triggered || captureOwned; }
+    // Power management: TGLDmic is a PM child of the HDA driver object (AppleHDAController), which
+    // is the PM child of the HDA PCI device. While a client records we hold "on" (state 1), so the
+    // HDA driver's idle D3 cannot reset the DSP mid-stream, and IOKit lowers our power (and runs
+    // the sleep handler) before the HDA driver changes the controller's power state.
     bool pmJoined {false};
     IOService *pmParent {nullptr};    // the HDA driver (AppleHDAController / HDA-Universal / VoodooHDA), else the PCI device
     uint32_t pmSearchTicks {0};
     bool resetLogged {false};
     void joinPowerParent();
-    unsigned long pmState {0};
-    bool holdPower();                 // request state 1 and wait for D0 + memory decoding
+    volatile unsigned long pmState {0};   // last state set by IOKit (setPowerState, PM thread)
+    volatile bool pmWanted {false};       // our own request: true between holdPower and releasePower
+    volatile bool powerLossPending {false};   // setPowerState(0) is waiting for the gate (system sleep)
+    bool startInFlight {false};       // gatedStart running: setup/start IPC replay stops on a power loss
+    SleepWake::State sleepState {};
+    bool holdPower();                 // request state 1, wait for the grant + D0 + memory decoding
     void releasePower();
     void capFail(const char *what, uint32_t value);
     void fail(const char *what, uint32_t value);

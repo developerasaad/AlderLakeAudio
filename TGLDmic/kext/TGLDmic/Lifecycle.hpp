@@ -76,6 +76,8 @@ constexpr Gate startGate(const GateIn &in, uint32_t clients) {
 //   bool startPipeline()    IPC3 pipeline setup + capture DMA start + trigger
 //   void rollback()         rollback of a failed pipeline start (stop + idle)
 //   void finish()           last-client teardown: stop pipeline/DMA, idle DSP
+// The kext passes SleepWake::Guard<ServiceOps> (SleepWake.hpp), which adds the
+// system sleep/wake rules (task 10.3) around these steps.
 enum class StartResult : uint8_t {
     NotStarted,      // refused by the gate; nothing touched
     Joined,          // pipeline already streaming; refcount raised only
@@ -85,20 +87,24 @@ enum class StartResult : uint8_t {
     PipelineFailed,  // pipeline or DMA start failed; rolled back
 };
 
+// A failed bring-up always rolls back. Every failure branch is reached only
+// when no stream is running: either this is the first client, or earlier
+// clients are still counted but their stream was torn down by a power loss
+// (system sleep, task 10.3). In both cases the idle state is the right one.
 template <class Ops>
 StartResult start(Ops &ops, uint32_t &clients) {
     if (clients++ > 0 && ops.streaming()) return StartResult::Joined;
     if (!ops.powerUp()) {
-        if (--clients == 0) ops.releasePower();
+        --clients; ops.releasePower();
         return StartResult::PowerFailed;
     }
     if (!ops.firmwareRunning() && !ops.bootFirmware()) {
-        if (--clients == 0) ops.abandonBoot();
+        --clients; ops.abandonBoot();
         return StartResult::BootFailed;
     }
     ops.claimDsp();
     if (!ops.startPipeline()) {
-        if (--clients == 0) ops.rollback();
+        --clients; ops.rollback();
         return StartResult::PipelineFailed;
     }
     return StartResult::Streaming;
