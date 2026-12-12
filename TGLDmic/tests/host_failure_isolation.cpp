@@ -29,6 +29,7 @@
 #include "SleepWake.hpp"
 #include "HdaAccess.hpp"
 #include "TGLDmicShared.h"
+#include "MsiDmicProfile.hpp"
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
@@ -466,7 +467,7 @@ struct Dmic {
         ring = 1; sessionDma = 2;
         captureOwned = true;
         if (at(Fault::CaptureSrst)) hw.srstStuck |= 1u << kCap;
-        if (!FailureIsolation::claimCapture(*this, FailureIsolation::Caps{kPp, kSpb}, cap, kCap, kCapTag, 0x10000, 0x0041, 3, 0x20000000ull)) {
+        if (!FailureIsolation::claimCapture(*this, FailureIsolation::Caps{kPp, kSpb}, cap, kCap, kCapTag, 0x10000, MsiDmic::hdaFormat, 3, 0x20000000ull)) {
             capFail("capture stream reset"); return false;
         }
         for (uint32_t i = 0; i < kSetupMsgs; ++i) {
@@ -722,8 +723,13 @@ void testPreService() {
     assert(Lifecycle::clientStart(none, unmatched, clients).gate == Gate::Unsupported && none.calls == 0);
     const Lifecycle::GateIn observer {false, true, false, false, false, false, true, true};
     assert(Lifecycle::clientStart(none, observer, clients).gate == Gate::Unsupported && none.calls == 0);
-    const Lifecycle::GateIn pending {true, true, false, true, false, false, true, true};    // shipped MSI state
+    const Lifecycle::GateIn pending {true, true, false, true, false, false, true, true};    // MSI service, no IPC3 script
     assert(Lifecycle::clientStart(none, pending, clients).gate == Gate::PendingIpc3 && none.calls == 0);
+    // Task 8.5: the shipped MSI profile carries its script, so its service
+    // passes the gate (and then runs the bring-up tested below).
+    static_assert(MsiDmic::ipc3ScriptAvailable, "shipped MSI profile carries the IPC3 script");
+    const Lifecycle::GateIn shipped {true, true, false, true, MsiDmic::ipc3ScriptAvailable, false, true, true};
+    assert(Lifecycle::startGate(shipped, 0) == Gate::Proceed);
     const HdaAccess::Layout ro {HdaAccess::Policy::ReadOnly, kBarLen, kGcap, kPp, kSpb, kMl};
     for (uint32_t o = 0; o + 4 <= kBarLen; o += 4) assert(!HdaAccess::bar0WriteAllowed(ro, o, 4, 0, 0));
     for (uint32_t o = 0; o < 0x100; o += 4) assert(!HdaAccess::pciWriteAllowed(HdaAccess::Policy::ReadOnly, o, 4, 0, 0));
@@ -775,6 +781,15 @@ void testAnalogStaysEnabled() {
 void testBoundsAndStatus() {
     using namespace FailureIsolation;
     static_assert(startFitsBudget(kSetupMsgs, kStartMsgs, kStopMsgs, kTeardownMsgs), "Acer-size start bound");
+    // The MSI script from the task 8.5 trace has the same message counts.
+    constexpr uint32_t msiSetup = sizeof(MsiDmic::setup) / sizeof(MsiDmic::setup[0]),
+                       msiStart = sizeof(MsiDmic::start) / sizeof(MsiDmic::start[0]),
+                       msiStop = sizeof(MsiDmic::stop) / sizeof(MsiDmic::stop[0]),
+                       msiTeardown = sizeof(MsiDmic::teardown) / sizeof(MsiDmic::teardown[0]);
+    static_assert(startFitsBudget(msiSetup, msiStart, msiStop, msiTeardown), "MSI start bound");
+    assert(startWorstUs(msiSetup, msiStart, msiStop, msiTeardown) == 23938700u);
+    static_assert(msiSetup == kSetupMsgs && msiStart == kStartMsgs && msiStop == kStopMsgs && msiTeardown == kTeardownMsgs,
+                  "the fault model replays the MSI script's message counts");
     assert(bootWorstUs() == 2u * 50000u + 50000u + 500000u + 300000u + 3000000u + 1000u + 1000000u + 20000u +
                             Lifecycle::dmaStopWorstUs() + 100000u);
     assert(startWorstUs(20, 1, 2, 8) == 23938700u);   // 23.9 s nominal, Acer-size script

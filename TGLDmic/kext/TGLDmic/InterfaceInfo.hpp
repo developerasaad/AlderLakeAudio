@@ -37,7 +37,7 @@ enum class Family : uint32_t { Unknown, Legacy /* TGL or CML */, AlderLake };
 struct Inputs {
     Family family;
     bool msiCandidate;          // MSI PCI + NHLT EP0 identity matched (task 8.3)
-    bool msiCaptureReady;       // MsiDmic::ipc3ScriptAvailable (task 13.3)
+    bool msiCaptureReady;       // MsiDmic::ipc3ScriptAvailable (task 8.5)
     bool adlBootOnly;           // Acer A515-57 experimental profile selected
     bool adlService;            // Acer on-demand CoreAudio service (-tgldmicadlsvc)
     uint32_t fwIntegrity;       // FwIntegrity
@@ -50,12 +50,18 @@ constexpr uint32_t profileId(const Inputs &in) {
     return kTGLDmicProfileNone;
 }
 
-// Exactly one of CaptureReady / PendingIpc3 is set for the MSI profile; at most
-// one of FirmwareOk / FirmwareFail is set for any profile.
+// MSI profile: PendingIpc3 when the build has no IPC3 script; otherwise
+// CaptureReady only once the firmware image matched the pinned SHA-256 (the
+// MSI service runs that check in start(), before registerService, and again in
+// every bootDsp). Before the check neither bit is set (the HAL publishes
+// nothing); after a mismatch FirmwareFail is set. At most one of
+// CaptureReady / PendingIpc3, and at most one of FirmwareOk / FirmwareFail, is
+// set for any profile.
 constexpr uint32_t capabilityBits(const Inputs &in) {
     uint32_t caps = 0;
     if (in.msiCandidate)
-        caps |= in.msiCaptureReady ? kTGLDmicCapCaptureReady : kTGLDmicCapPendingIpc3;
+        caps |= !in.msiCaptureReady ? kTGLDmicCapPendingIpc3
+              : in.fwIntegrity == kFwVerified ? kTGLDmicCapCaptureReady : 0u;
     else if (in.family == Family::AlderLake)
         caps |= in.adlService ? kTGLDmicCapCaptureReady : 0u;   // Acer service: hardware-proven script
     else if (in.family == Family::Legacy)

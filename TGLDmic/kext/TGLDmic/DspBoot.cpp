@@ -581,7 +581,9 @@ bool TGLDmic::bootDsp() {
         if (adl) {
             // sof_ipc_fw_ready.version.abi_version at byte 64 (Linux include/sound/sof/info.h).
             setProperty("FirmwareABI", abi, 32);
-            if (abi != AcerDmic::firmwareAbi) { fail("FW_READY ABI mismatch", abi); break; }
+            // Each profile checks its own FW_READY ABI (MSI: 3:22:1, confirmed by the MSI trace).
+            const uint32_t wantAbi = msiCandidate ? MsiDmic::firmwareAbi : AcerDmic::firmwareAbi;
+            if (abi != wantAbi) { fail("FW_READY ABI mismatch", abi); break; }
         }
         if (msg != DSP::FW_READY || (adl && (hdr0 < 68 || hdr0 > 4096 || hdr1 != DSP::FW_READY))) { fail("unexpected first DSP message", msg); break; }
         // Task 10.4: a write the MSI guard dropped during this boot means the

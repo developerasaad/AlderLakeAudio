@@ -21,8 +21,8 @@
 // entry ID, and never opens, maps or starts that service again. The only
 // re-evaluation is a new service (a new IOKit match notification, for example
 // after a kext update and reboot), which gets its own single log line.
-// PendingIpc3 is the expected state on MSI today, so it is logged at default
-// level; the others at error level.
+// PendingIpc3 (an MSI kext built without its IPC3 script; the task 8.5 kext
+// carries it) is logged at default level; the others at error level.
 //
 // Every other repeated HAL log line goes through LogLimiter: at most one line
 // per message key per kLogIntervalNs (60 s, Requirement 12.4).
@@ -42,7 +42,7 @@ constexpr const char *refusalName(Refusal r) {
          : r == Refusal::FirmwareFailed ? "firmware integrity check failed"
          : "capture pending the MSI IPC3 script";
 }
-// Logged with os_log_error; PendingIpc3 (expected on MSI) with os_log.
+// Logged with os_log_error; PendingIpc3 (a kext without the MSI script) with os_log.
 constexpr bool refusalIsError(Refusal r) { return r != Refusal::None && r != Refusal::PendingIpc3; }
 
 // The terminal refusal behind a publish decision, or None when the reason may

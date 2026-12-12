@@ -104,15 +104,40 @@ void testGate() {
     in.observedEnough = false;  assert(startGate(in, 0) == Gate::NotReady);
 }
 
-// Requirements 8.1, 8.12: while the MSI IPC3 script is pending a start makes
-// no controller, DSP or firmware access and leaves the refcount at 0.
+// A profile with no IPC3 script (the shape MsiDmicProfile.hpp had before the
+// task 8.5 trace): its service must stay pending.
+namespace NoScriptProfile { constexpr bool ipc3ScriptAvailable = false; }
+
+// Task 8.5: the shipped MSI profile carries the trace script, so an MSI start
+// goes through the full bring-up in the Requirement 8.1 order.
+void testShippedMsiProceeds() {
+    static_assert(MsiDmic::ipc3ScriptAvailable, "shipped MSI profile carries the IPC3 script (task 8.5)");
+    assert(msiStartAllowed(MsiDmic::ipc3ScriptAvailable));
+    GateIn in = gateFor(Prof::MsiPending);
+    in.ipc3ScriptAvailable = MsiDmic::ipc3ScriptAvailable;
+    assert(startGate(in, 0) == Gate::Proceed && startGate(in, 1) == Gate::Busy);
+    in.observedEnough = false; assert(startGate(in, 0) == Gate::NotReady);
+    in = gateFor(Prof::MsiPending); in.ipc3ScriptAvailable = MsiDmic::ipc3ScriptAvailable;
+    Rig rig; uint32_t clients = 0;
+    for (int i = 0; i < 50; ++i) {
+        StartOutcome o = clientStart(rig, in, clients);
+        assert(o.gate == Gate::Proceed && o.result == StartResult::Streaming && clients == 1);
+        assert(same(rig.ev, {Ev::PowerUp, Ev::FwRunning, Ev::Boot, Ev::Claim, Ev::Pipeline}));
+        rig.ev.clear();
+        assert(clientStop(rig, clients) == StopResult::TornDown && same(rig.ev, {Ev::Finish}) && rig.isIdle());
+        rig.ev.clear();
+    }
+    assert(rig.bringUps == 50 && rig.tearDowns == 50 && clients == 0);
+}
+
+// Requirements 8.1, 8.12: with no IPC3 script a start makes no controller,
+// DSP or firmware access and leaves the refcount at 0.
 void testPendingGuard() {
-    assert(MsiDmic::ipc3ScriptAvailable == false);       // shipped profile: task 13.3 pending
-    assert(!msiStartAllowed(MsiDmic::ipc3ScriptAvailable));
+    assert(!msiStartAllowed(NoScriptProfile::ipc3ScriptAvailable));
     assert(msiStartAllowed(true));
 
     GateIn in = gateFor(Prof::MsiPending);
-    in.ipc3ScriptAvailable = MsiDmic::ipc3ScriptAvailable;
+    in.ipc3ScriptAvailable = NoScriptProfile::ipc3ScriptAvailable;
     Rig rig; uint32_t clients = 0;
     for (int i = 0; i < 50; ++i) {
         StartOutcome o = clientStart(rig, in, clients);
@@ -337,6 +362,7 @@ void testBufferReleaseOnClose() {
 
 int main() {
     testGate();
+    testShippedMsiProceeds();
     testPendingGuard();
     testBringUpOrder();
     testRefcount();
@@ -345,7 +371,8 @@ int main() {
     testRandomSequences();
     testBufferReleaseOnClose();
     std::printf("host_lifecycle: all lifecycle checks passed "
-                "(gate, pending-IPC3 guard, order, refcount, rollback, 2 s stop budget, 72000 random steps, "
+                "(gate, shipped MSI proceeds: 50 sessions, no-script pending guard, order, refcount, rollback, "
+                "2 s stop budget, 72000 random steps, "
                 "ring release on the last close: 50 sessions + 20000 random steps)\n");
     return 0;
 }

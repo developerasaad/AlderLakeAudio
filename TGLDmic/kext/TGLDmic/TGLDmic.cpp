@@ -8,6 +8,7 @@
 #include <libkern/version.h>
 #include <kern/clock.h>
 
+extern "C" const unsigned char kSofAdlRi[];
 extern "C" const unsigned int kSofAdlRiSize;
 
 // One-profile rule (Requirement 7.3): the Acer and MSI gates key on mutually
@@ -563,14 +564,14 @@ bool TGLDmic::start(IOService *provider) {
         // MSI Modern 14 C12MO profile (task 8.3). Evaluate the MSI gate beside
         // the unchanged Acer gate, recording both PCI identities (Req 7.5). At
         // most one profile matches (Req 7.3). A matched MSI board records its
-        // profile but stays an observer: the MSI IPC3 capture script is deferred
-        // to task 8.5, so NO DSP/HDA/firmware write happens here (Req 7.4).
+        // profile here; NO DSP/HDA/firmware write happens in start() (Req 7.4).
+        // The MSI service programs the DSP only on a client start.
         matchMsiProfile();
         setProperty("MsiProfileMatched", msiCandidate);
         // MSI on-demand capture service (task 8.6): opt-in with -tgldmicmsisvc,
         // mirroring the Acer -tgldmicadlsvc. The service may run only on a matched
         // MSI board (Req 7.1/7.3/7.4). Whether it actually powers the DSP is a
-        // further gate: MsiDmic::ipc3ScriptAvailable (task 13.3). Mutually
+        // further gate: MsiDmic::ipc3ScriptAvailable (task 8.5). Mutually
         // exclusive with the one-shot capture arg, as adlService is with adlCapture.
         msiService = msiCandidate && bootArg("-tgldmicmsisvc") && !bootArg("-tgldmicmsicap");
         // Task 10.2: a matched MSI board without the service is a read-only
@@ -590,17 +591,17 @@ bool TGLDmic::start(IOService *provider) {
             setProperty("MsiFirmwareCandidate", MsiDmic::firmwareName);
             setProperty("MsiFirmwareBytes", (unsigned long long)MsiDmic::firmwareBytes, 32);
             setProperty("MsiFirmwareSha256", MsiDmic::firmwareSha256);
-            // The on-demand capture lifecycle (task 8.6) is wired, but the DSP
-            // bring-up stays gated on the IPC3 script (task 13.3). Report ready
-            // == false while the script is pending.
-            setProperty("MsiCaptureReady", MsiDmic::ipc3ScriptAvailable);
+            // Capture-ready needs the service, the IPC3 script (task 8.5) and
+            // the firmware SHA-256 match; publish() sets the service's value
+            // from getInfo's capability bits. The read-only observer never captures.
+            setProperty("MsiCaptureReady", false);
             setProperty("MsiServiceEnabled", msiService);
             setProperty("MsiIpc3ScriptAvailable", MsiDmic::ipc3ScriptAvailable);
             LOG("MSI Modern 14 C12MO identity matched (subsystem 0x%08x, NHLT EP0 PDM 2ch/48k); "
                 "service %s, capture %s",
                 pci->configRead32(0x2C),
                 msiService ? "enabled (-tgldmicmsisvc)" : "read-only observer (no -tgldmicmsisvc)",
-                MsiDmic::ipc3ScriptAvailable ? "ready" : "pending IPC3 script (task 13.3) - no DSP/HDA writes");
+                MsiDmic::ipc3ScriptAvailable ? "IPC3 script built in (Linux trace)" : "pending IPC3 script - no DSP/HDA writes");
         }
 
         if (!adlBootOnly && !msiService && !msiObserver) {
@@ -612,8 +613,9 @@ bool TGLDmic::start(IOService *provider) {
         if (adlBootOnly)
             LOG("Alder Lake: %s", adlService ? "experimental CoreAudio service, on-demand DSP" : adlCapture ? "one-shot stereo capture" : "boot-only experiment");
         else if (msiService)
-            LOG("MSI Modern 14 C12MO: on-demand DSP capture service; capture %s",
-                MsiDmic::ipc3ScriptAvailable ? "ready" : "pending IPC3 script (task 13.3), no DSP/HDA writes until it lands");
+            LOG("MSI Modern 14 C12MO: on-demand DSP capture service; %s",
+                MsiDmic::ipc3ScriptAvailable ? "DSP powered and programmed only on a client capture request"
+                                             : "IPC3 script pending, no DSP/HDA writes");
         else
             LOG("MSI Modern 14 C12MO: read-only register observer (enable capture with -tgldmicmsisvc); no DSP/HDA/PCI writes");
     }
@@ -641,6 +643,13 @@ bool TGLDmic::start(IOService *provider) {
         captureRequested = false;
         bootRequested = false;
         bootDelaySec = 60;
+        // Task 8.5 / 9.1: check the embedded firmware image against the pinned
+        // SHA-256 before the service registers, so getInfo reports CaptureReady
+        // (and the HAL publishes) only after a match; a mismatch reports
+        // FirmwareFail. CPU only: no DSP, HDA or PCI access. bootDsp checks
+        // again before every boot.
+        if (MsiDmic::ipc3ScriptAvailable)
+            verifyFirmwareIntegrity(kSofAdlRi, kSofAdlRiSize, MsiDmic::firmwareBytes, MsiDmic::firmwareSha256, "MSI");
     }
     if (msiObserver) {
         // Read-only observer: no DSP access, no boot, no capture, no service.
@@ -777,9 +786,12 @@ void TGLDmic::publish() {
             if (captureResult[0]) setProperty("CaptureResult", captureResult);
         }
         if (msiService) {
+            // Same flags as getInfo (InterfaceInfo::capabilityBits): ready once the
+            // script is built in and the firmware image matched its pinned hash.
+            const uint32_t caps = capabilityBits();
             setProperty("MsiServiceAllowed", true);
-            setProperty("MsiCaptureReady", MsiDmic::ipc3ScriptAvailable);
-            setProperty("MsiCapturePending", !MsiDmic::ipc3ScriptAvailable);
+            setProperty("MsiCaptureReady", (caps & kTGLDmicCapCaptureReady) != 0);
+            setProperty("MsiCapturePending", (caps & kTGLDmicCapPendingIpc3) != 0);
             setProperty("CaptureQuarantined", captureQuarantined || loaderQuarantined);
             if (captureResult[0]) setProperty("CaptureResult", captureResult);
         }

@@ -49,14 +49,18 @@ int main() {
     assert(std::strcmp(deviceUID(kTGLDmicProfileMsi), deviceUID(kTGLDmicProfileAcer)) != 0);
 
     // --- replies the kext sends --------------------------------------------------
-    const Inputs msi    {Family::AlderLake, true,  MsiDmic::ipc3ScriptAvailable, false, false, InterfaceInfo::kFwUnchecked};
-    const Inputs msiOk  {Family::AlderLake, true,  MsiDmic::ipc3ScriptAvailable, false, false, InterfaceInfo::kFwVerified};
-    const Inputs msiCap {Family::AlderLake, true,  true,  false, false, InterfaceInfo::kFwVerified};   // after task 13.3
-    const Inputs msiBad {Family::AlderLake, true,  true,  false, false, InterfaceInfo::kFwRejected};
+    // Shipped MSI profile (task 8.5: IPC3 script built in): before the firmware
+    // check, after a match (the state a registered MSI service reports), after a
+    // mismatch. noScript/noScriptOk: a profile without an IPC3 script.
+    static_assert(MsiDmic::ipc3ScriptAvailable, "shipped MSI profile carries the IPC3 script (task 8.5)");
+    const Inputs msiUnchecked {Family::AlderLake, true, MsiDmic::ipc3ScriptAvailable, false, false, InterfaceInfo::kFwUnchecked};
+    const Inputs msiCap {Family::AlderLake, true,  MsiDmic::ipc3ScriptAvailable, false, false, InterfaceInfo::kFwVerified};
+    const Inputs msiBad {Family::AlderLake, true,  MsiDmic::ipc3ScriptAvailable, false, false, InterfaceInfo::kFwRejected};
+    const Inputs msi    {Family::AlderLake, true,  false, false, false, InterfaceInfo::kFwUnchecked};   // no script
+    const Inputs msiOk  {Family::AlderLake, true,  false, false, false, InterfaceInfo::kFwVerified};    // no script
     const Inputs acer   {Family::AlderLake, false, false, true,  true,  InterfaceInfo::kFwUnchecked};
     const Inputs legacy {Family::Legacy,    false, false, false, false, InterfaceInfo::kFwUnchecked};
     const Inputs adlObs {Family::AlderLake, false, false, false, false, InterfaceInfo::kFwUnchecked};
-    static_assert(!MsiDmic::ipc3ScriptAvailable, "test expects the IPC3 script to be pending (task 13.3)");
     uint64_t info[kTGLDmicInfoCount];
 
     // --- format (Req 8.2): taken from the getInfo fields --------------------------
@@ -87,11 +91,14 @@ int main() {
 
     // --- publish decision (Req 8.2, 8.9) -------------------------------------------
     fillInfo(msi, kTGLDmicStateService | kTGLDmicStatePending, info);
-    assert(decide(info) == Publish::PendingIpc3);                           // today's MSI service: no device
+    assert(decide(info) == Publish::PendingIpc3);                           // no script: no device
     fillInfo(msiOk, kTGLDmicStateService | kTGLDmicStatePending, info);
     assert(decide(info) == Publish::PendingIpc3);
-    fillInfo(msiCap, kTGLDmicStateService, info);
+    fillInfo(msiCap, kTGLDmicStateService, info);                           // shipped MSI service, firmware matched
     assert(decide(info) == Publish::Yes);
+    assert(!(info[kTGLDmicInfoCaps] & kTGLDmicCapPendingIpc3) && (info[kTGLDmicInfoCaps] & kTGLDmicCapCaptureReady));
+    fillInfo(msiUnchecked, kTGLDmicStateService, info);                     // before the check: no device yet
+    assert(decide(info) == Publish::NotCaptureReady);
     fillInfo(msiBad, kTGLDmicStateService, info);
     assert(decide(info) == Publish::FirmwareFailed);
     fillInfo(acer, kTGLDmicStateService, info);
