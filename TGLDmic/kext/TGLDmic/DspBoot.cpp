@@ -10,6 +10,7 @@
 #include "AcerDmicProfile.hpp"
 #include "MsiDmicProfile.hpp"
 #include "Sha256.hpp"
+#include "Lifecycle.hpp"
 #include <IOKit/IOLib.h>
 
 extern "C" const unsigned char kSofTglRi[];
@@ -131,19 +132,21 @@ void TGLDmic::snapshotRegs() {
 }
 
 bool TGLDmic::streamStopReset(uint32_t sd) {
+    // Poll bounds are the Lifecycle stop-budget constants (Req 8.3): 300 us +
+    // 20 ms drain + 2 x 300 us reset, unchanged values.
     w32(sd, r32(sd) & ~(HDA::SD_CTL_RUN | SD_CTL_INT_MASK));
-    if (!pollHda(sd, HDA::SD_CTL_RUN, 0, 300)) {
+    if (!pollHda(sd, HDA::SD_CTL_RUN, 0, Lifecycle::kRunClearFastUs)) {
         // a stalled DMA engine can take a while to drain after RUN is cleared
-        if (!pollHda(sd, HDA::SD_CTL_RUN, 0, 20000)) {
+        if (!pollHda(sd, HDA::SD_CTL_RUN, 0, Lifecycle::kRunClearDrainUs)) {
             LOG("stream @0x%x: RUN did not clear (CTL 0x%08x)", sd, r32(sd));
             return false;
         }
     }
     w8(sd + SD_STS, SD_STS_MASK);                                      // W1C
     w32(sd, r32(sd) | HDA::SD_CTL_SRST);
-    if (!pollHda(sd, HDA::SD_CTL_SRST, HDA::SD_CTL_SRST, 300)) return false;
+    if (!pollHda(sd, HDA::SD_CTL_SRST, HDA::SD_CTL_SRST, Lifecycle::kStreamResetUs)) return false;
     w32(sd, r32(sd) & ~HDA::SD_CTL_SRST);
-    return pollHda(sd, HDA::SD_CTL_SRST, 0, 300);
+    return pollHda(sd, HDA::SD_CTL_SRST, 0, Lifecycle::kStreamResetUs);
 }
 
 bool TGLDmic::prepareLoaderStream(uint32_t idx, uint32_t tag, size_t fwBytes) {
@@ -300,9 +303,17 @@ bool TGLDmic::verifyFirmwareIntegrity(const unsigned char *fw, size_t size,
 
 bool TGLDmic::bootDsp() {
     const bool adl = platformFamily == kPlatformAlderLake;
-    // Only an explicitly authorized, exact PCI candidate may attempt the ADL ROM test.
-    if (loaderQuarantined || (adl && !adlBootOnly) || platformFamily == kPlatformUnknown) {
+    // Only an explicitly authorized, exact PCI candidate may attempt the ADL ROM
+    // test: the Acer boot profile (adlBootOnly) or the opted-in MSI capture
+    // service (msiService). The MSI boot is on-demand only: it is reached from
+    // gatedStart after the IPC3-script guard passes (task 8.6), and refused here
+    // too while the script is pending, before any DSP/HDA/firmware access.
+    if (loaderQuarantined || (adl && !adlBootOnly && !msiService) || platformFamily == kPlatformUnknown) {
         fail("unsupported firmware platform", 0);
+        return false;
+    }
+    if (msiService && !Lifecycle::msiStartAllowed(MsiDmic::ipc3ScriptAvailable)) {
+        fail("MSI IPC3 script pending (task 13.3)", 0);
         return false;
     }
     bootState = 0;

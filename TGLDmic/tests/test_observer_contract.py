@@ -30,7 +30,10 @@ class ObserverContract(unittest.TestCase):
         self.assertIn("if (platformFamily == kPlatformAlderLake)", observer)
         self.assertIn('setProperty("EnhancedObserverOnly", !adlBootOnly)', observer)
         self.assertIn('setProperty("FirmwareBootAllowed", adlBootOnly)', observer)
-        self.assertIn("if (!adlBootOnly)", observer)
+        # Task 8.6: the only non-Acer way past the observer return is the
+        # opted-in MSI service, which requires a matched MSI board.
+        self.assertIn("if (!adlBootOnly && !msiService)", observer)
+        self.assertIn('msiService = msiCandidate && bootArg("-tgldmicmsisvc")', observer)
         self.assertIn("return true;", observer)
         self.assertIn('setProperty("ADLCaptureAllowed", adlCapture)', observer)
         for forbidden in ("mapDeviceMemory", "configWrite", "bootDsp(", "joinPowerParent(", "registerService("):
@@ -41,8 +44,10 @@ class ObserverContract(unittest.TestCase):
         boot = src.split("bool TGLDmic::bootDsp() {", 1)[1]
         guard = boot.split("bootState = 0;", 1)[0]
         self.assertIn("platformFamily == kPlatformAlderLake", guard)
-        self.assertIn("(adl && !adlBootOnly)", guard)
+        self.assertIn("(adl && !adlBootOnly && !msiService)", guard)
         self.assertIn("platformFamily == kPlatformUnknown", guard)
+        # Task 8.6: an MSI service never boots while its IPC3 script is pending.
+        self.assertIn("msiService && !Lifecycle::msiStartAllowed(MsiDmic::ipc3ScriptAvailable)", guard)
         self.assertIn("return false;", guard)
 
 

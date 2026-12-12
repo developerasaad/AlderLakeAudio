@@ -25,8 +25,10 @@ bool TGLDmicUserClient::initWithTask(task_t owningTask, void *securityToken, UIn
 
 bool TGLDmicUserClient::start(IOService *provider) {
     owner = OSDynamicCast(TGLDmic, provider);
+    // Alder Lake clients are restricted to an opted-in on-demand service (Acer or
+    // MSI, task 8.6) and a trusted (coreaudiod/root) caller.
     if (!owner || (owner->getPlatformFamily() == TGLDmic::kPlatformAlderLake &&
-        (!owner->adlService || !trustedAudioClient)) || !super::start(provider)) { owner=nullptr; return false; }
+        ((!owner->adlService && !owner->msiService) || !trustedAudioClient)) || !super::start(provider)) { owner=nullptr; return false; }
     owner->retain();
     return true;
 }

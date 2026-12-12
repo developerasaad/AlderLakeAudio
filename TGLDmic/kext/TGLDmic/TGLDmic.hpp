@@ -8,6 +8,23 @@
 #include "DmaBuffer.hpp"
 
 struct IpcMsg;   // IpcReplay.hpp
+// IPC3 message script of one on-demand capture profile (task 8.6). The Acer and
+// MSI services share one start/stop/finish implementation parameterized by this
+// descriptor. A profile whose script is not yet captured (MSI until task 13.3)
+// has null arrays: available() is false and the service refuses before any
+// DSP/HDA write.
+struct DmicServiceScript {
+    const char *tag;                                  // log prefix ("acer", "msi")
+    const IpcMsg *setup;    uint32_t setupCount;      // pipeline/DAI/PCM_PARAMS
+    const IpcMsg *start;    uint32_t startCount;      // STREAM_TRIG_START
+    const IpcMsg *stop;     uint32_t stopCount;       // [0] TRIG_STOP, [1] PCM_FREE
+    const IpcMsg *teardown; uint32_t teardownCount;   // COMP/BUFFER/PIPE_FREE
+    const char *phaseSetup, *phaseStart, *phaseStop, *phaseFree, *phaseTeardown;
+    constexpr bool available() const {
+        return setup && setupCount && start && startCount && stop && stopCount >= 2 &&
+               teardown && teardownCount;
+    }
+};
 
 // TGLDmic: Digital Microphone driver for Intel Tiger Lake (cAVS 2.5) and
 // Comet Lake / Cannon Lake / Coffee Lake (cAVS 1.8), including ThinkPad X1 Carbon Gen 7.
@@ -59,14 +76,35 @@ private:
     bool msiCandidate {false};
     bool msiNhltMatch {false};
     bool matchMsiProfile();   // evaluate the MSI gate; record dual identity (Req 7.5)
+    // MSI on-demand capture lifecycle (task 8.6, Requirements 8.1, 8.3, 8.4,
+    // 8.12). The MSI service is the Acer service parameterized by profile: both
+    // run startService/stopService/finishService with their DmicServiceScript,
+    // and both go through Lifecycle::clientStart/clientStop (Lifecycle.hpp).
+    // msiService is the opted-in on-demand DSP service (-tgldmicmsisvc);
+    // msiDspOwned tracks DSP ownership for the power-down. The MSI IPC3 script is
+    // deferred to the live trace (task 13.3): while MsiDmic::ipc3ScriptAvailable
+    // is false the service performs NO DSP/HDA write and reports a pending state.
+    bool msiService {false};
+    bool msiDspOwned {false};
+    bool msiPendingLogged {false};
+    bool msiStartPending() const;   // msiService && IPC3 script not yet available
+    bool startMsiService();
+    bool stopMsiService();
+    void finishMsiService();
+    void reportMsiPending();  // publish the "pending IPC3 script" state (no DSP write)
     bool loaderQuarantined {false};
     bool adlCapture {false};
     bool adlService {false};
     bool adlDspOwned {false};
-    uint32_t adlSavedSpb {0};
+    uint32_t adlSavedSpb {0};       // SPB state saved by startService (Acer or MSI; profiles are exclusive)
     bool startAcerService();
     bool stopAcerService();
     void finishAcerService();
+    // Profile-parameterized on-demand service (shared by Acer and MSI).
+    bool startService(const DmicServiceScript &s, bool dspOwned);
+    bool stopService(const DmicServiceScript &s);
+    void finishService(const DmicServiceScript &s, bool &dspOwned);
+    struct ServiceOps;              // Lifecycle.hpp adapter (Capture.cpp)
     static IOReturn gatedPosition(OSObject *, void *, void *, void *, void *);
     bool captureOwned {false};
     bool captureQuarantined {false};
