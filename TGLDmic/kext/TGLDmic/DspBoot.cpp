@@ -43,6 +43,14 @@ constexpr uint32_t XMAN_MAGIC = 0x6e614d58;                           // "XMan"
 constexpr uint32_t VS_D0I3C = 0x104A, D0I3C_I3 = 1u << 2;            // 8-bit
 constexpr uint32_t SPB_SPBFCCTL = 0x04, SPB_SPIB_BASE = 0x08, SPB_SPIB_STRIDE = 0x08;  // in SPB capability
 constexpr uint32_t VS_DPIB_BASE = 0x1084, VS_DPIB_STRIDE = 0x20;     // DMA position in decoupled mode
+// The access guard (HdaAccess.hpp) checks the same registers and bits.
+static_assert(PCI_PGCTL == HdaAccess::kPciPgctl && PCI_PGCTL_ADSPPGD == HdaAccess::kPciPgctlAdsppgd &&
+              PCI_CGCTL == HdaAccess::kPciCgctl && PCI_CGCTL_ADSPDCGE == HdaAccess::kPciCgctlAdspdcge &&
+              PCI_DEVC == HdaAccess::kPciDevc && PCI_DEVC_NSNPEN == HdaAccess::kPciDevcNsnpen &&
+              HDA_EM2 == HdaAccess::kEm2 && EM2_L1SEN == HdaAccess::kEm2L1sen &&
+              SD_CTL_INT_MASK == HdaAccess::kSdCtlIntMask && SPB_SPBFCCTL == HdaAccess::kSpbFcctl &&
+              SPB_SPIB_BASE == HdaAccess::kSpibBase && SPB_SPIB_STRIDE == HdaAccess::kSpibStride &&
+              VS_D0I3C == HdaAccess::kD0i3c, "DspBoot register constants must match HdaAccess.hpp");
 }
 
 void TGLDmic::fail(const char *what, uint32_t value) {
@@ -82,17 +90,23 @@ void TGLDmic::gating(bool enable) {
         savedCgctl = pci->configRead32(PCI_CGCTL);
         savedPgctl = pci->configRead32(PCI_PGCTL);
         savedEm2 = r32(HDA_EM2);
-        pci->configWrite32(PCI_CGCTL, savedCgctl & ~PCI_CGCTL_ADSPDCGE);
-        w32(HDA_EM2, savedEm2 & ~EM2_L1SEN);
-        pci->configWrite32(PCI_PGCTL, savedPgctl | PCI_PGCTL_ADSPPGD);
+        cfgWrite32(PCI_CGCTL, HdaAccess::clearBits(savedCgctl, PCI_CGCTL_ADSPDCGE));
+        w32(HDA_EM2, HdaAccess::clearBits(savedEm2, EM2_L1SEN));
+        cfgWrite32(PCI_PGCTL, HdaAccess::setBits(savedPgctl, PCI_PGCTL_ADSPPGD));
         LOG("boot: clock/power gating off (CGCTL 0x%08x PGCTL 0x%08x EM2 0x%08x)", savedCgctl, savedPgctl, savedEm2);
     } else {
         if (!gatingOff) return;
         gatingOff = false;
-        pci->configWrite32(PCI_PGCTL, savedPgctl);
-        w32(HDA_EM2, savedEm2);
-        pci->configWrite32(PCI_CGCTL, savedCgctl);
-        LOG("boot: clock/power gating restored");
+        // Task 10.2 (audit K11), all profiles: put back only the one bit this
+        // driver changed in each register, from a fresh read, so a change the
+        // HDA driver made to any other bit during the session is kept. Skip a
+        // register that reads all-ones (function gone) instead of writing ones.
+        const uint32_t pg = pci->configRead32(PCI_PGCTL), em2 = r32(HDA_EM2), cg = pci->configRead32(PCI_CGCTL);
+        if (pg != UINT32_MAX) cfgWrite32(PCI_PGCTL, HdaAccess::restoreBits(pg, savedPgctl, PCI_PGCTL_ADSPPGD));
+        if (em2 != UINT32_MAX) w32(HDA_EM2, HdaAccess::restoreBits(em2, savedEm2, EM2_L1SEN));
+        if (cg != UINT32_MAX) cfgWrite32(PCI_CGCTL, HdaAccess::restoreBits(cg, savedCgctl, PCI_CGCTL_ADSPDCGE));
+        LOG("boot: clock/power gating restored (own bits only: CGCTL 0x%08x PGCTL 0x%08x EM2 0x%08x)",
+            pci->configRead32(PCI_CGCTL), pci->configRead32(PCI_PGCTL), r32(HDA_EM2));
     }
 }
 
@@ -102,18 +116,26 @@ void TGLDmic::gating(bool enable) {
 // Set it for the boot and restore the HDA driver's value afterwards.
 // tgldmicsnoop=0: never touch DEVC; =2: set it and leave it set.
 void TGLDmic::setNoSnoop(bool on) {
+    if (accessPolicy() != HdaAccess::Policy::Shared) {
+        // MSI profile (task 10.2, audit K12): DEVC NSNPEN switches the snoop
+        // policy of the whole controller, including AppleHDA's playback DMA, so
+        // it is never written here (tgldmicsnoop is ignored). bootDsp refuses
+        // before any write if the HDA driver left the bit clear.
+        if (on) LOG("boot: DEVC 0x%04x read only on the MSI profile", pci->configRead16(PCI_DEVC));
+        return;
+    }
     int mode = 1;
     PE_parse_boot_argn("tgldmicsnoop", &mode, sizeof(mode));
     if (mode == 0) { if (on) LOG("boot: DEVC 0x%04x left as is (tgldmicsnoop=0)", pci->configRead16(PCI_DEVC)); return; }
     if (on) {
         savedDevc = pci->configRead16(PCI_DEVC);
         devcChanged = !(savedDevc & PCI_DEVC_NSNPEN);
-        if (devcChanged) pci->configWrite16(PCI_DEVC, savedDevc | PCI_DEVC_NSNPEN);
+        if (devcChanged) cfgWrite16(PCI_DEVC, savedDevc | PCI_DEVC_NSNPEN);
         LOG("boot: DEVC 0x%04x -> 0x%04x (no-snoop enable %s)", savedDevc, pci->configRead16(PCI_DEVC),
             devcChanged ? "set for the boot" : "already set");
     } else if (devcChanged && mode != 2) {
         uint16_t cur = pci->configRead16(PCI_DEVC);
-        pci->configWrite16(PCI_DEVC, (cur & ~PCI_DEVC_NSNPEN) | (savedDevc & PCI_DEVC_NSNPEN));
+        cfgWrite16(PCI_DEVC, HdaAccess::restoreBits(cur, savedDevc, PCI_DEVC_NSNPEN));
         LOG("boot: DEVC restored to 0x%04x", pci->configRead16(PCI_DEVC));
         devcChanged = false;
     }
@@ -324,6 +346,34 @@ bool TGLDmic::bootDsp() {
     LOG("boot: === phase 2 DSP boot attempt (%s) ===", platformName());
     if (!ready || !memoryDecoded() || !inD0()) { fail("controller not ready", 0); return false; }
     if (!ppOffset || !numOut || numIn + numOut > 30) { fail("invalid PP or stream count", numOut); return false; }
+    if (msiService) {
+        // Task 10.2 MSI preconditions, all checked by reads before any DSP,
+        // HDA or PCI write (Requirements 9.1-9.4).
+        if (guardRejects) { fail("MSI: access guard refused a write earlier", guardRejects); return false; }
+        // K12: the DSP ROM needs DEVC.NSNPEN = 1. DEVC is controller-wide and
+        // the HDA driver's, so the MSI profile never sets it; it refuses instead.
+        const uint16_t devc = pci->configRead16(PCI_DEVC);
+        setProperty("PciDEVC", devc, 16);
+        setProperty("PciDevcNoSnoop", (devc & PCI_DEVC_NSNPEN) != 0);
+        if (devc == 0xFFFF || !(devc & PCI_DEVC_NSNPEN)) {
+            fail("MSI: DEVC no-snoop (NSNPEN) clear; DEVC not written", devc); return false;
+        }
+        // K5/K8: only SD[ISS+OSS-1], idle, with PPCTL.GPROCEN = 1. No fallback.
+        const HdaAccess::Selection sel = msiSelect(true);
+        if (!sel.ok()) {
+            char what[80];
+            snprintf(what, sizeof(what), "MSI loader SD[ISS+OSS-1] refused: %s", HdaAccess::refusalText(sel.why));
+            fail(what, HdaAccess::loaderIndex(gcapRaw)); return false;
+        }
+        // The DSP is booted only for capture: do not power it if the capture
+        // descriptor SD[ISS-1] is not available either (startService re-checks).
+        const HdaAccess::Selection cap = msiSelect(false);
+        if (!cap.ok()) {
+            char what[80];
+            snprintf(what, sizeof(what), "MSI capture SD[ISS-1] refused: %s", HdaAccess::refusalText(cap.why));
+            fail(what, HdaAccess::captureIndex(gcapRaw)); return false;
+        }
+    }
     if (!dsp) {
         bar4 = pci->mapDeviceMemoryWithRegister(kIOPCIConfigBaseAddress4);
         if (!bar4) { fail("map BAR4", 0); return false; }
@@ -386,10 +436,17 @@ bool TGLDmic::bootDsp() {
     if (adl) {
         // No ownership API for shared HDA: reject descriptors with a tag, RUN, reset, PROCEN or prior RUN.
         bool found = false;
-        for (uint32_t n = numOut; n > 0; --n) {
-            const uint32_t candidate = numIn + n - 1;
-            if (Enhanced::idleStream(r32(sdOffset(candidate)), r32(ppOffset + HDA::PP_PPCTL), everRunning, candidate)) {
-                idx = candidate; tag = n; found = true; break;
+        if (msiService) {
+            // MSI (task 10.2, audit K5): the one allowed loader descriptor, never a lower one.
+            const HdaAccess::Selection sel = msiSelect(true);
+            if (sel.ok()) { idx = sel.index; tag = sel.tag; found = true; }
+        } else {
+            // Acer: unchanged scan from the highest output down.
+            for (uint32_t n = numOut; n > 0; --n) {
+                const uint32_t candidate = numIn + n - 1;
+                if (Enhanced::idleStream(r32(sdOffset(candidate)), r32(ppOffset + HDA::PP_PPCTL), everRunning, candidate)) {
+                    idx = candidate; tag = n; found = true; break;
+                }
             }
         }
         if (!found || !spbOffset || spbOffset + SPB_SPIB_BASE + SPB_SPIB_STRIDE * idx + 8 > bar0->getLength()) {
@@ -414,7 +471,8 @@ bool TGLDmic::bootDsp() {
         OSSafeReleaseNULL(m);
     }
 
-    if (adl && (!memoryDecoded() || !inD0() || !Enhanced::idleStream(r32(sdOffset(idx)), r32(ppOffset + HDA::PP_PPCTL), everRunning, idx))) {
+    if (adl && (!memoryDecoded() || !inD0() || !Enhanced::idleStream(r32(sdOffset(idx)), r32(ppOffset + HDA::PP_PPCTL), everRunning, idx) ||
+                (msiService && msiSelect(true).index != idx))) {
         clBuf.release(); bdlBuf.release(); fail("loader no longer idle", idx); return false;
     }
     // DMA needs PCI bus mastering; AppleHDA may only enable it while it plays.
@@ -423,7 +481,9 @@ bool TGLDmic::bootDsp() {
     if (adl && (!(cmd & kIOPCICommandBusMaster) || (r8(VS_D0I3C) & D0I3C_I3))) {
         clBuf.release(); bdlBuf.release(); fail("controller power changed", cmd); return false;
     }
-    if (!(cmd & kIOPCICommandBusMaster)) {
+    // PCI Command belongs to IOPCIFamily/AppleHDA: only the legacy (Shared) path may ever force
+    // BME. ADL (Acer, MSI) already refused above when BME is off (audit K13).
+    if (!(cmd & kIOPCICommandBusMaster) && accessPolicy() == HdaAccess::Policy::Shared) {
         pci->setBusMasterEnable(true); forcedBme = true;
         LOG("boot: bus master was OFF (CMD 0x%04x) - enabled for the boot", cmd);
     }
@@ -452,8 +512,10 @@ bool TGLDmic::bootDsp() {
         LOG("boot: pre-run CMD 0x%04x INTCTL 0x%08x SD CTL 0x%08x CBL %u LVI %u FMT 0x%04x BDP 0x%08x%08x",
             pci->configRead16(kIOPCIConfigCommand), r32(HDA::INTCTL), r32(sd), r32(sd + HDA::SD_CBL),
             r16(sd + HDA::SD_LVI), r16(sd + HDA::SD_FMT), r32(sd + HDA::SD_BDPU), r32(sd + HDA::SD_BDPL));
-        // Same bits Linux sets (RUN + IOCE/FEIE/DEIE); INTCTL stays untouched so no MSI reaches AppleHDA.
-        w32(sd, r32(sd) | HDA::SD_CTL_RUN | SD_CTL_INT_MASK);
+        // Acer/legacy: same bits Linux sets (RUN + IOCE/FEIE/DEIE); INTCTL stays untouched.
+        // MSI (task 10.2, audit K4): RUN only, interrupt enables off, as the capture path does,
+        // so a loader FIFO/descriptor error can never raise a stream interrupt on AppleHDA's MSI.
+        w32(sd, r32(sd) | HDA::SD_CTL_RUN | (msiService ? 0u : SD_CTL_INT_MASK));
         // Trace FSR state/module/halted changes until FW_ENTERED, HALTED or 3 s. The wait field toggles
         // (wait 5 = DMA buffer full) every ~32 KB during the load: count those, don't log them.
         uint32_t lastFsr = d32(DSP::ROM_STATUS), t = 0, waitToggles = 0;

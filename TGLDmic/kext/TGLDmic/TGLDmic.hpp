@@ -6,6 +6,7 @@
 #include <IOKit/IOMemoryDescriptor.h>
 #include <IOKit/IOCommandGate.h>
 #include "DmaBuffer.hpp"
+#include "HdaAccess.hpp"
 
 struct IpcMsg;   // IpcReplay.hpp
 namespace InterfaceInfo { struct Inputs; }   // InterfaceInfo.hpp (getInfo field derivation)
@@ -93,6 +94,10 @@ private:
     // deferred to the live trace (task 13.3): while MsiDmic::ipc3ScriptAvailable
     // is false the service performs NO DSP/HDA write and reports a pending state.
     bool msiService {false};
+    // Matched MSI board without -tgldmicmsisvc (task 10.2): maps BAR0 and
+    // publishes read-only register state for hardware checks H1-H8. The write
+    // guard runs with HdaAccess::Policy::ReadOnly, so it cannot write anything.
+    bool msiObserver {false};
     bool msiDspOwned {false};
     bool msiPendingLogged {false};
     bool msiStartPending() const;   // msiService && IPC3 script not yet available
@@ -119,6 +124,7 @@ private:
     bool captureAcer();
 
     uint32_t numIn {0}, numOut {0}, numBidi {0};
+    uint16_t gcapRaw {0};            // GCAP as read by tryInit; the MSI descriptors derive from it
     uint32_t ppOffset {0}, mlOffset {0}, spbOffset {0}, drsmOffset {0};
     uint32_t everRunning {0};        // bitmask: stream descriptors seen with RUN set
     uint32_t tagsSeen[32] {};        // last non-zero stream tag per descriptor
@@ -151,10 +157,26 @@ private:
     uint32_t savedCgctl {0}, savedPgctl {0}, savedEm2 {0};
     DmaBuffer clBuf, bdlBuf;
 
-    void w32(uint32_t off, uint32_t v) { *reinterpret_cast<volatile uint32_t *>(hda + off) = v; }
-    void w16(uint32_t off, uint16_t v) { *reinterpret_cast<volatile uint16_t *>(hda + off) = v; }
-    void w8(uint32_t off, uint8_t v)   { hda[off] = v; }
-    void dw32(uint32_t off, uint32_t v) { *reinterpret_cast<volatile uint32_t *>(dsp + off) = v; }
+    // Every controller write goes through the HdaAccess guard (task 10.2). A
+    // refused write is dropped, counted and logged; an MSI start then refuses.
+    void w32(uint32_t off, uint32_t v) { if (bar0WriteOk(off, 4, v)) *reinterpret_cast<volatile uint32_t *>(hda + off) = v; }
+    void w16(uint32_t off, uint16_t v) { if (bar0WriteOk(off, 2, v)) *reinterpret_cast<volatile uint16_t *>(hda + off) = v; }
+    void w8(uint32_t off, uint8_t v)   { if (bar0WriteOk(off, 1, v)) hda[off] = v; }
+    void dw32(uint32_t off, uint32_t v) {
+        if (HdaAccess::bar4WriteAllowed(accessPolicy(), off, 4)) *reinterpret_cast<volatile uint32_t *>(dsp + off) = v;
+        else guardReject("BAR4", off, v);
+    }
+    bool cfgWrite32(uint32_t off, uint32_t v);   // PCI config writes, guarded
+    bool cfgWrite16(uint32_t off, uint16_t v);
+    HdaAccess::Policy accessPolicy() const;
+    HdaAccess::Layout hdaLayout() const;
+    bool bar0WriteOk(uint32_t off, uint32_t width, uint32_t value);
+    void guardReject(const char *space, uint32_t off, uint32_t value);
+    uint32_t guardRejects {0};
+    char guardLast[64] {};
+    // MSI fixed descriptor check (K5/K8): reads every SD CTL and PPCTL, no write.
+    HdaAccess::Selection msiSelect(bool loader);
+    void publishHdaObserver();       // read-only register state (H2-H5), MSI profile only
     bool pollHda(uint32_t off, uint32_t mask, uint32_t want, uint32_t timeoutUs, uint32_t *last = nullptr);
     bool pollDsp(uint32_t off, uint32_t mask, uint32_t want, uint32_t timeoutUs, uint32_t *last = nullptr);
 

@@ -311,6 +311,106 @@ bool TGLDmic::memoryDecoded() {
     return pci->configRead16(kIOPCIConfigCommand) & kIOPCICommandMemorySpace;
 }
 
+// ---- Controller access guard (task 10.2, Requirements 9.1-9.4) ------------
+// The rules are pure (HdaAccess.hpp, host-tested by tests/host_hda_access.cpp).
+// MSI service: allowlist of the audit's DMIC-safe set. MSI observer: no write.
+// Acer and legacy: denylist only (GCTL/WAKEEN/STATESTS/INTCTL/INTSTS/CORB/RIRB/
+// DPLBASE, ML link power, PPCTL GPROCEN/PIE, EM2 bits other than L1SEN, PCI
+// config other than the gating/no-snoop bits). Those paths never wrote any of
+// these, so for them the guard changes nothing.
+HdaAccess::Policy TGLDmic::accessPolicy() const {
+    if (msiCandidate) return msiService ? HdaAccess::Policy::Strict : HdaAccess::Policy::ReadOnly;
+    return HdaAccess::Policy::Shared;
+}
+
+HdaAccess::Layout TGLDmic::hdaLayout() const {
+    return HdaAccess::Layout{ accessPolicy(), bar0 ? (uint32_t)bar0->getLength() : 0u, gcapRaw,
+                              ppOffset, spbOffset, mlOffset };
+}
+
+void TGLDmic::guardReject(const char *space, uint32_t off, uint32_t value) {
+    guardRejects++;
+    snprintf(guardLast, sizeof(guardLast), "%s 0x%04x <- 0x%08x", space, off, value);
+    if (guardRejects <= 8)
+        LOG("guard: %s write 0x%04x <- 0x%08x refused (outside the DMIC-safe set)", space, off, value);
+}
+
+bool TGLDmic::bar0WriteOk(uint32_t off, uint32_t width, uint32_t value) {
+    if (!hda) return false;
+    const HdaAccess::Layout l = hdaLayout();
+    const uint32_t cur = HdaAccess::bar0NeedsCurrent(l, off, width) ? r32(off) : 0;
+    if (HdaAccess::bar0WriteAllowed(l, off, width, value, cur)) return true;
+    guardReject("BAR0", off, value);
+    return false;
+}
+
+bool TGLDmic::cfgWrite32(uint32_t off, uint32_t v) {
+    if (!HdaAccess::pciWriteAllowed(accessPolicy(), off, 4, v, pci->configRead32(off))) { guardReject("PCI", off, v); return false; }
+    pci->configWrite32(off, v);
+    return true;
+}
+
+bool TGLDmic::cfgWrite16(uint32_t off, uint16_t v) {
+    if (!HdaAccess::pciWriteAllowed(accessPolicy(), off, 2, v, pci->configRead16(off))) { guardReject("PCI", off, v); return false; }
+    pci->configWrite16(off, v);
+    return true;
+}
+
+// MSI fixed descriptor check (audit K5/K8): SD[ISS-1] for capture or
+// SD[ISS+OSS-1] for the loader, from GCAP, never another one. Reads only.
+HdaAccess::Selection TGLDmic::msiSelect(bool loader) {
+    uint32_t ctl[HdaAccess::kMaxStreams] {};
+    const uint32_t n = HdaAccess::gcapValid(gcapRaw) ? HdaAccess::streamCount(HdaAccess::decodeGcap(gcapRaw)) : 0;
+    if (!hda || !bar0 || HdaAccess::sdOffset(n) > bar0->getLength()) return HdaAccess::Selection{ HdaAccess::kNone, 0, HdaAccess::Refusal::BadGcap };
+    for (uint32_t i = 0; i < n; i++) ctl[i] = r32(sdOffset(i));
+    const uint32_t ppctl = ppOffset ? r32(ppOffset + HDA::PP_PPCTL) : UINT32_MAX;
+    return loader ? HdaAccess::selectLoader(gcapRaw, ctl, n, ppctl, everRunning)
+                  : HdaAccess::selectCapture(gcapRaw, ctl, n, ppctl, everRunning);
+}
+
+// Read-only register state for hardware checks H1-H5 (audit section 6), MSI
+// profile only (observer and service). Only side-effect-free reads: GCTL, GCAP,
+// SD CTL/STS dwords, INTCTL, PPCTL, SPBFCCTL, EM2 and PCI DEVC/CGCTL/PGCTL. No
+// RIRB, CORB, INTSTS-clearing or FIFO register is touched. Skipped while the
+// controller is in D3, not decoding memory, or held in reset (CRST = 0).
+void TGLDmic::publishHdaObserver() {
+    if (!msiCandidate || !ready || !hda || !pci || !memoryDecoded() || !inD0()) return;
+    const uint32_t gctl = r32(HDA::GCTL);
+    setProperty("GCTL", gctl, 32);
+    if (gctl == UINT32_MAX || !(gctl & 1)) { setProperty("HdaObserverState", "not sampled: controller in reset"); return; }
+    setProperty("HdaObserverState", "sampled");
+    const uint16_t gcap = r16(HDA::GCAP);
+    setProperty("GCAP", gcap, 16);
+    const uint32_t n = HdaAccess::gcapValid(gcap) ? HdaAccess::streamCount(HdaAccess::decodeGcap(gcap)) : 0;
+    if (n && HdaAccess::sdOffset(n) <= bar0->getLength()) {
+        uint32_t ctl[HdaAccess::kMaxStreams] {};
+        uint8_t tags[HdaAccess::kMaxStreams] {};
+        for (uint32_t i = 0; i < n; i++) { ctl[i] = r32(sdOffset(i)); tags[i] = (uint8_t)HdaAccess::sdTag(ctl[i]); }
+        // StreamCTL: n little-endian uint32 (SD CTL bytes 0-2 + STS byte 3), global index order.
+        if (auto d = OSData::withBytes(ctl, n * 4)) { setProperty("StreamCTL", d); d->release(); }
+        if (auto d = OSData::withBytes(tags, n)) { setProperty("StreamTags", d); d->release(); }
+    }
+    setProperty("INTCTL", r32(HDA::INTCTL), 32);
+    if (spbOffset) setProperty("SPBFCCTL", r32(spbOffset + HdaAccess::kSpbFcctl), 32);
+    if (ppOffset) {
+        const uint32_t pp = r32(ppOffset + HDA::PP_PPCTL);
+        setProperty("PPCTLGprocen", pp != UINT32_MAX && (pp & HDA::PPCTL_GPROCEN));
+    }
+    setProperty("EM2", r32(HdaAccess::kEm2), 32);
+    const uint16_t devc = pci->configRead16(HdaAccess::kPciDevc);
+    setProperty("PciDEVC", devc, 16);
+    setProperty("PciDevcNoSnoop", (devc & HdaAccess::kPciDevcNsnpen) != 0);
+    setProperty("PciCGCTL", pci->configRead32(HdaAccess::kPciCgctl), 32);
+    setProperty("PciPGCTL", pci->configRead32(HdaAccess::kPciPgctl), 32);
+    // The two MSI descriptors and whether each would be accepted right now.
+    setProperty("MsiCaptureStream", (unsigned long long)HdaAccess::captureIndex(gcap), 32);
+    setProperty("MsiCaptureTag", (unsigned long long)HdaAccess::captureTag(gcap), 32);
+    setProperty("MsiLoaderStream", (unsigned long long)HdaAccess::loaderIndex(gcap), 32);
+    setProperty("MsiLoaderTag", (unsigned long long)HdaAccess::loaderTag(gcap), 32);
+    setProperty("MsiCaptureCheck", captureOwned ? "in use by TGLDmic (capturing)" : HdaAccess::refusalText(msiSelect(false).why));
+    setProperty("MsiLoaderCheck", HdaAccess::refusalText(msiSelect(true).why));
+}
+
 // Only trust BAR0 once memory decoding is on, the device is in D0 and GCAP looks sane.
 bool TGLDmic::tryInit() {
     if (ready) return true;
@@ -321,6 +421,7 @@ bool TGLDmic::tryInit() {
     }
     uint16_t gcap = r16(HDA::GCAP);
     if (gcap == 0xFFFF || gcap == 0) { badReads++; return false; }
+    gcapRaw = gcap;
     if (!(r32(HDA::LLCH) & HDA::CAP_NEXT_MASK)) { badReads++; return false; }   // capability list not readable yet
     numOut = (gcap >> 12) & 0xF; numIn = (gcap >> 8) & 0xF; numBidi = (gcap >> 3) & 0x1F;
     LOG("GCAP 0x%04x: %u in, %u out, %u bidi; HDA %u.%u; GCTL 0x%08x STATESTS 0x%04x (after %u bad reads)",
@@ -335,8 +436,17 @@ bool TGLDmic::tryInit() {
     }
     capInIndex = (numIn > 6) ? 6 : (numIn > 0 ? numIn - 1 : 0);
     int inArg = -1;
-    if (PE_parse_boot_argn("tgldmicin", &inArg, sizeof(inArg)) && inArg >= 0 && (uint32_t)inArg < numIn)
+    const bool inOverride = PE_parse_boot_argn("tgldmicin", &inArg, sizeof(inArg));
+    if (msiCandidate) {
+        // MSI (task 10.2, audit K5): capture uses only SD[ISS-1], from GCAP. No override.
+        if (HdaAccess::captureIndex(gcap) != HdaAccess::kNone) capInIndex = HdaAccess::captureIndex(gcap);
+        if (inOverride) LOG("cap: tgldmicin=%d ignored on the MSI profile (fixed descriptor SD[ISS-1])", inArg);
+        LOG("MSI descriptors from GCAP 0x%04x: capture SD%d tag %u, loader SD%d tag %u", gcap,
+            (int)HdaAccess::captureIndex(gcap), HdaAccess::captureTag(gcap),
+            (int)HdaAccess::loaderIndex(gcap), HdaAccess::loaderTag(gcap));
+    } else if (inOverride && inArg >= 0 && (uint32_t)inArg < numIn) {
         capInIndex = (uint32_t)inArg;
+    }
     capStreamTag = capInIndex + 1;
     LOG("cap: configured input stream %u, tag %u", capInIndex, capStreamTag);
     ready = true;
@@ -388,6 +498,11 @@ bool TGLDmic::start(IOService *provider) {
         // further gate: MsiDmic::ipc3ScriptAvailable (task 13.3). Mutually
         // exclusive with the one-shot capture arg, as adlService is with adlCapture.
         msiService = msiCandidate && bootArg("-tgldmicmsisvc") && !bootArg("-tgldmicmsicap");
+        // Task 10.2: a matched MSI board without the service is a read-only
+        // observer. It maps BAR0 to publish register state for the hardware
+        // checks; the write guard (HdaAccess::Policy::ReadOnly) refuses every write.
+        msiObserver = msiCandidate && !msiService;
+        setProperty("AccessPolicy", msiService ? "MSI strict (DMIC-safe set)" : msiObserver ? "MSI read-only observer" : "shared");
         if (msiCandidate) {
             // PDM endpoint advertises 16-bit; the SOF IPC3 host pipeline widens
             // to S32_LE (frameBytes 8) — task 8.5, evidence/dmic-params.md.
@@ -409,22 +524,23 @@ bool TGLDmic::start(IOService *provider) {
             LOG("MSI Modern 14 C12MO identity matched (subsystem 0x%08x, NHLT EP0 PDM 2ch/48k); "
                 "service %s, capture %s",
                 pci->configRead32(0x2C),
-                msiService ? "enabled (-tgldmicmsisvc)" : "observer (no -tgldmicmsisvc)",
+                msiService ? "enabled (-tgldmicmsisvc)" : "read-only observer (no -tgldmicmsisvc)",
                 MsiDmic::ipc3ScriptAvailable ? "ready" : "pending IPC3 script (task 13.3) - no DSP/HDA writes");
         }
 
-        if (!adlBootOnly && !msiService) {
-            // Neither the Acer profile nor an opted-in MSI service: no DSP/HDA/
+        if (!adlBootOnly && !msiService && !msiObserver) {
+            // Neither the Acer profile nor a matched MSI board: no DSP/HDA/
             // firmware write. Report the (possibly unmatched) identity (Req 7.4).
-            LOG("Alder Lake: PCI-only observer; firmware and capture disabled%s",
-                msiCandidate ? " (MSI profile matched; enable with -tgldmicmsisvc, capture pending task 13.3)" : "");
+            LOG("Alder Lake: PCI-only observer; firmware and capture disabled");
             return true;
         }
         if (adlBootOnly)
             LOG("Alder Lake: %s", adlService ? "experimental CoreAudio service, on-demand DSP" : adlCapture ? "one-shot stereo capture" : "boot-only experiment");
-        else
+        else if (msiService)
             LOG("MSI Modern 14 C12MO: on-demand DSP capture service; capture %s",
                 MsiDmic::ipc3ScriptAvailable ? "ready" : "pending IPC3 script (task 13.3), no DSP/HDA writes until it lands");
+        else
+            LOG("MSI Modern 14 C12MO: read-only register observer (enable capture with -tgldmicmsisvc); no DSP/HDA/PCI writes");
     }
     readDsp = bootArg("-tgldmicdsp");
     captureRequested = bootArg("-tgldmiccap");
@@ -450,6 +566,11 @@ bool TGLDmic::start(IOService *provider) {
         captureRequested = false;
         bootRequested = false;
         bootDelaySec = 60;
+    }
+    if (msiObserver) {
+        // Read-only observer: no DSP access, no boot, no capture, no service.
+        readDsp = keepRunning = false;
+        serviceMode = captureRequested = bootRequested = false;
     }
 
     LOG("TGLDmic v%s on %s (Darwin %d.%d), dsp-reads=%s, dsp-boot=%s%s",
@@ -487,7 +608,8 @@ bool TGLDmic::start(IOService *provider) {
     publish();
     // On-demand services (Acer, MSI) are published only with a working gate +
     // timer, so a user client can never reach an ungated lifecycle.
-    if ((!adlBootOnly && !msiService) || ((adlService || msiService) && gate && timer)) registerService();
+    // The MSI observer is never registered: no user client, no HAL device.
+    if ((!adlBootOnly && !msiService && !msiObserver) || ((adlService || msiService) && gate && timer)) registerService();
     return true;
 }
 
@@ -589,6 +711,9 @@ void TGLDmic::publish() {
     if (logRing) { if (auto copy = OSArray::withArray(logRing)) { setProperty("Log", copy); copy->release(); } }
     if (ready && ppOffset && hda && memoryDecoded() && inD0()) setProperty("PPCTL", r32(ppOffset + HDA::PP_PPCTL), 32);
     if (ready && dsp && memoryDecoded() && inD0()) setProperty("ADSPCS", d32(DSP::ADSPCS), 32);
+    setProperty("AccessGuardRejects", guardRejects, 32);
+    if (guardLast[0]) setProperty("AccessGuardLast", guardLast);
+    publishHdaObserver();
     if (!ready) return;
     // Suggested spare descriptors for the DSP path: highest input and highest output not used by AppleHDA.
     int spareIn = -1, spareOut = -1;
@@ -628,7 +753,8 @@ void TGLDmic::timerFired(OSObject *owner, IOTimerEventSource *sender) {
     if (self->samples < kPollCount) sender->setTimeoutMS(kPollMs);
     else {
         if (self->samples == kPollCount) self->logLine("observation finished: used stream mask 0x%08x", self->everRunning);
-        if (self->serviceMode) { self->watchdog(); self->publish(); sender->setTimeoutMS(10000); }
+        // The MSI observer keeps sampling (read-only) every 10 s for checks H4/H8.
+        if (self->serviceMode || self->msiObserver) { self->watchdog(); self->publish(); sender->setTimeoutMS(10000); }
         else self->publish();
     }
 }
@@ -654,8 +780,9 @@ IOReturn TGLDmic::gatedShutdown(OSObject *o, void *, void *, void *, void *) {
 
 void TGLDmic::stop(IOService *provider) {
     // PCI-only observers never created a gate, timer or mapping. An MSI service
-    // did (task 8.6), so it takes the full shutdown below like the Acer profile.
-    if (platformFamily == kPlatformAlderLake && !adlBootOnly && !msiService) {
+    // (task 8.6) and the MSI read-only observer (task 10.2) did, so they take
+    // the full shutdown below like the Acer profile.
+    if (platformFamily == kPlatformAlderLake && !adlBootOnly && !msiService && !msiObserver) {
         super::stop(provider);
         return;
     }
