@@ -8,6 +8,7 @@
 //   c++ -std=c++17 -Wall -Wextra -Werror -Wno-unused-parameter -Ikext/TGLDmic tests/hal_source_contract.cpp
 //       -framework CoreAudio -framework CoreFoundation -framework IOKit -o /tmp/hal_source_contract
 #include "../hal/TGLDmicDriver.cpp"
+#include "InterfaceInfo.hpp"   // the MSI caps the shipped kext reports (task 8.5)
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -216,8 +217,16 @@ int main() {
     assert(!HasPropertyImpl(gDriverRef,kObjectID_Stream_Input,0,&a));
     assert(StartIO(gDriverRef,kObjectID_Device,0)==kAudioHardwareBadObjectError);
     assert(applyPublication(Publish::NoService, nullptr, 0) == Publish::NoService && deviceCount() == 0);
+    // A profile without an IPC3 script reports pending: no device.
     reply(kTGLDmicProfileMsi, kTGLDmicCapPendingIpc3, 2, kTGLDmicStateService | kTGLDmicStatePending, info);
     assert(applyPublication(Publish::Yes, info, kTGLDmicInfoCount) == Publish::PendingIpc3 && deviceCount() == 0);
+    // The shipped MSI service before its firmware check: not capture-ready, no device.
+    static_assert(MsiDmic::ipc3ScriptAvailable, "shipped MSI profile carries the IPC3 script (task 8.5)");
+    using InterfaceInfo::Family;
+    const InterfaceInfo::Inputs msiUnchecked {Family::AlderLake, true, MsiDmic::ipc3ScriptAvailable, false, false, InterfaceInfo::kFwUnchecked};
+    const InterfaceInfo::Inputs msiShipped   {Family::AlderLake, true, MsiDmic::ipc3ScriptAvailable, false, false, InterfaceInfo::kFwVerified};
+    reply(kTGLDmicProfileMsi, InterfaceInfo::capabilityBits(msiUnchecked), 2, kTGLDmicStateService, info);
+    assert(applyPublication(Publish::Yes, info, kTGLDmicInfoCount) == Publish::NotCaptureReady && deviceCount() == 0);
     reply(kTGLDmicProfileMsi, kTGLDmicCapCaptureReady | kTGLDmicCapFirmwareFail, 2, kTGLDmicStateService, info);
     assert(applyPublication(Publish::Yes, info, kTGLDmicInfoCount) == Publish::FirmwareFailed && deviceCount() == 0);
     reply(kTGLDmicProfileMsi, 0, 2, kTGLDmicStateService, info);
@@ -234,8 +243,9 @@ int main() {
     assert(applyPublication(Publish::Yes, info, kTGLDmicInfoCount) == Publish::Yes && deviceCount() == 1);
     assert(CFEqual(uidOfDevice(), CFSTR("TGLDmic_InternalMic_UID")));
     assert(applyPublication(Publish::OpenFailed, nullptr, 0) == Publish::OpenFailed && deviceCount() == 0);
-    // --- MSI capture-ready (after task 13.3): one input device ---------------------
-    reply(kTGLDmicProfileMsi, kTGLDmicCapCaptureReady | kTGLDmicCapFirmwareOk, 2, kTGLDmicStateService, info);
+    // --- MSI capture-ready (shipped kext: script built in, firmware matched): one input device ---
+    assert(InterfaceInfo::capabilityBits(msiShipped) == (kTGLDmicCapCaptureReady | kTGLDmicCapFirmwareOk));
+    reply(kTGLDmicProfileMsi, InterfaceInfo::capabilityBits(msiShipped), 2, kTGLDmicStateService, info);
     assert(applyPublication(Publish::Yes, info, kTGLDmicInfoCount) == Publish::Yes && deviceCount() == 1);
     assert(CFEqual(uidOfDevice(), CFSTR("TGLDmic_InternalMic_P3_UID")));
     // Same reply again (a later service match, a coreaudiod restart): same device, same UID.

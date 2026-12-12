@@ -68,12 +68,14 @@ static Publish probe(Hal &h, const Service &s) {
 }
 
 int main() {
-    const Inputs msiPending {Family::AlderLake, true, MsiDmic::ipc3ScriptAvailable, false, false, InterfaceInfo::kFwVerified};
-    const Inputs msiCap     {Family::AlderLake, true, true,  false, false, InterfaceInfo::kFwVerified};   // after task 13.3
-    const Inputs msiBadFw   {Family::AlderLake, true, true,  false, false, InterfaceInfo::kFwRejected};
+    // msiPending: a profile without an IPC3 script. msiCap / msiBadFw: the
+    // shipped MSI profile (task 8.5 script built in) after the firmware check.
+    static_assert(MsiDmic::ipc3ScriptAvailable, "shipped MSI profile carries the IPC3 script (task 8.5)");
+    const Inputs msiPending {Family::AlderLake, true, false, false, false, InterfaceInfo::kFwVerified};
+    const Inputs msiCap     {Family::AlderLake, true, MsiDmic::ipc3ScriptAvailable, false, false, InterfaceInfo::kFwVerified};
+    const Inputs msiBadFw   {Family::AlderLake, true, MsiDmic::ipc3ScriptAvailable, false, false, InterfaceInfo::kFwRejected};
     const Inputs acer       {Family::AlderLake, false, false, true, true,  InterfaceInfo::kFwUnchecked};
     const Inputs adlObs     {Family::AlderLake, false, false, false, false, InterfaceInfo::kFwUnchecked};
-    static_assert(!MsiDmic::ipc3ScriptAvailable, "test expects the IPC3 script to be pending (task 13.3)");
     // Task 10.4 added kTGLDmicStateFailed: interface version 3. A v2 kext or
     // HAL (the task 9.4 build) is a mixed install and is refused below.
     static_assert(kTGLDmicInterfaceVersion == 3, "HAL guard expects interface version 3");
@@ -90,7 +92,7 @@ int main() {
         assert(terminalRefusal({p, InfoStatus::Ok}) == Refusal::None);         // may change: re-probed
     for (InfoStatus st : {InfoStatus::BadCount, InfoStatus::NotService, InfoStatus::BadRate, InfoStatus::BadGeometry})
         assert(terminalRefusal({Publish::InfoInvalid, st}) == Refusal::None);
-    // Pending-IPC3 is expected on MSI today: default level. The other terminal refusals are errors.
+    // Pending-IPC3 (a build without the MSI script): default level. The other terminal refusals are errors.
     assert(!refusalIsError(Refusal::PendingIpc3) && !refusalIsError(Refusal::None));
     for (Refusal r : {Refusal::NoInterfaceVersion, Refusal::VersionMismatch, Refusal::NoProfile, Refusal::FirmwareFailed})
         assert(refusalIsError(r));
@@ -174,6 +176,15 @@ int main() {
         assert(h.opens == 3 && h.terminalLogs == 3 && h.errorLogs == 2 && !h.published);   // one open each
         assert(h.guard.refused(pend.id) == Refusal::PendingIpc3 && h.guard.refused(fw.id) == Refusal::FirmwareFailed &&
                h.guard.refused(none.id) == Refusal::NoProfile);
+    }
+    // --- the shipped MSI service (script built in, firmware matched): published, no refusal ---
+    {
+        Hal h;
+        Service msi {0x4101, true, v, {}};
+        fillInfo(msiCap, kTGLDmicStateService, msi.reply);
+        assert(!(msi.reply[kTGLDmicInfoCaps] & kTGLDmicCapPendingIpc3));
+        assert(probe(h, msi) == Publish::Yes && h.published && h.terminalLogs == 0);
+        assert(h.guard.refused(msi.id) == Refusal::None);
     }
     // --- transient refusals are not terminal: re-probed, rate-limited by the caller ---
     {

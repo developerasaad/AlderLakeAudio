@@ -192,10 +192,15 @@ void testMode() {
     assert(SleepWake::mode(gateFor(Prof::Observer)) == Mode::Inactive);
     GateIn adlObserver = gateFor(Prof::Acer); adlObserver.acerService = false;
     assert(SleepWake::mode(adlObserver) == Mode::Inactive);
-    assert(MsiDmic::ipc3ScriptAvailable == false);   // shipped MSI profile is PendingIpc3
+    // Task 8.5: the shipped MSI profile has its IPC3 script, so its service
+    // takes part in sleep/wake. MsiPending stands for a profile without one.
+    static_assert(MsiDmic::ipc3ScriptAvailable, "shipped MSI profile carries the IPC3 script");
+    GateIn shipped = gateFor(Prof::MsiPending);
+    shipped.ipc3ScriptAvailable = MsiDmic::ipc3ScriptAvailable;
+    assert(SleepWake::mode(shipped) == Mode::Service);
 }
 
-// Observer and pending-IPC3 MSI: no access on sleep or wake, state unchanged.
+// Observer and an MSI profile without a script: no access on sleep or wake, state unchanged.
 void testInactiveModes() {
     for (Prof p : {Prof::MsiPending, Prof::Observer}) {
         Driver d(p);
@@ -396,7 +401,11 @@ void testRepeatedCycles() {
 
 void testBounds() {
     using namespace SleepWake;
-    // Acer and legacy: stop list 2 (TRIG_STOP, PCM_FREE), teardown 8.
+    // Acer, MSI (task 8.5 trace) and legacy: stop list 2 (TRIG_STOP, PCM_FREE), teardown 8.
+    static_assert(sizeof(MsiDmic::stop) / sizeof(MsiDmic::stop[0]) == 2 &&
+                  sizeof(MsiDmic::teardown) / sizeof(MsiDmic::teardown[0]) == 8, "MSI stop/teardown sizes");
+    static_assert(quiesceFitsBudget(sizeof(MsiDmic::stop) / sizeof(MsiDmic::stop[0]),
+                                    sizeof(MsiDmic::teardown) / sizeof(MsiDmic::teardown[0])), "MSI sleep quiesce budget");
     assert(quiesceWorstUs(2, 8) == 520900u + 9u * 500000u + 3u * 50000u);
     assert(quiesceWorstUs(2, 8) == 5170900u);
     assert(quiesceFitsBudget(2, 8));

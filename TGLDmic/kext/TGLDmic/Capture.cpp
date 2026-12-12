@@ -6,6 +6,7 @@
 #include "IpcReplay.hpp"
 #include "AcerDmicProfile.hpp"
 #include "MsiDmicProfile.hpp"
+#include "CaptureProfile.hpp"
 #include "EnhancedChecks.hpp"
 #include "Lifecycle.hpp"
 #include "InterfaceInfo.hpp"
@@ -84,12 +85,13 @@ bool TGLDmic::replay(const IpcMsg *list, uint32_t count, const char *phase) {
         if (!m.data || m.words < 2 || m.words > COUNT(buf) || !Enhanced::ipcRequest(m.words, m.data[0]) || m.data[1] != m.cmd || (m.patch == kPatchPcmParams && m.words <= kPcmParamPeriod)) { capFail("IPC message too large", m.words); return false; }
         memcpy(buf, m.data, m.words * 4);
         uint32_t reply[5] {};
-        if (m.patch == kPatchPcmParams) {
-            buf[kPcmParamPhy] = (uint32_t)ptBuf.iova;
-            buf[kPcmParamPages] = PAGES;
-            buf[kPcmParamSize] = RING_BYTES;
-            buf[kPcmParamTagCh] = ((adlCapture ? AcerDmic::channels : msiService ? MsiDmic::channels : 4u) << 16) | capStreamTag;
-            buf[kPcmParamPeriod] = PERIOD_BYTES;
+        // Runtime fields of STREAM_PCM_PARAMS from the active profile's geometry
+        // (CaptureProfile::patchPcmParams, host-tested): page table (below 4 GB,
+        // checked in prepareCaptureStream), pages, ring, tag | channels, period.
+        if (m.patch == kPatchPcmParams &&
+            !CaptureProfile::patchPcmParams(buf, m.words, CaptureProfile::geometry(CaptureProfile::kind(adlCapture, msiService)),
+                                            (uint32_t)ptBuf.iova, capStreamTag)) {
+            capFail("PCM_PARAMS patch refused (stream tag)", capStreamTag); return false;
         }
         if (!ipcSend(buf, m.words, reply, 5)) {
             char what[48]; snprintf(what, sizeof(what), "%s[%u] %s", phase, i, m.name);
@@ -130,8 +132,9 @@ bool TGLDmic::prepareCaptureStream(uint32_t idx, uint32_t tag) {
     // FailureIsolation::claimCapture, same register order as the base: PROCEN
     // (decouple -> DSP), SPIBE off for capture, stop/reset, then the ring BDL.
     // The claim records each change; FailureIsolation::releaseBits restores it.
-    // Format: Acer and MSI 2ch S32_LE (0x0041), legacy 4ch S32_LE.
-    const uint16_t fmt = adlCapture ? AcerDmic::hdaFormat : msiService ? MsiDmic::hdaFormat : FMT_48K_32BIT_4CH;
+    // Format: the active profile's SD_FMT (CaptureProfile::geometry): Acer and
+    // MSI 2ch S32_LE 0x0041 (MsiDmic::hdaFormat), legacy 4ch S32_LE 0x0043.
+    const uint16_t fmt = CaptureProfile::geometry(CaptureProfile::kind(adlCapture, msiService)).hdaFormat;
     HdaRegs r = regs();
     if (!FailureIsolation::claimCapture(r, hdaCaps(), capClaim, idx, tag, RING_BYTES, fmt,
                                         RING_BYTES / PERIOD_BYTES - 1, capBdl.iova)) {
@@ -376,9 +379,9 @@ IOReturn TGLDmic::gatedStart(OSObject *o, void *, void *, void *, void *) {
     self->noteStart(out);                                     // terminal state (task 10.4)
     switch (out.gate) {
         case Lifecycle::Gate::Unsupported: return kIOReturnUnsupported;
-        // MSI capture bring-up waits for the live-trace IPC3 script (task 13.3).
-        // Refused BEFORE any power hold or DSP/HDA/firmware access, refcount
-        // untouched; the pending state is published (Req 8.1, 8.12).
+        // A build without the MSI IPC3 script (MsiDmic::ipc3ScriptAvailable
+        // false). Refused BEFORE any power hold or DSP/HDA/firmware access,
+        // refcount untouched; the pending state is published (Req 8.1, 8.12).
         case Lifecycle::Gate::PendingIpc3: self->reportMsiPending(); return kIOReturnUnsupported;
         case Lifecycle::Gate::NotReady: if (self->failureLatched()) self->publish(); return kIOReturnNotReady;
         case Lifecycle::Gate::Busy: return kIOReturnExclusiveAccess;
@@ -584,7 +587,9 @@ void TGLDmic::noteStart(const Lifecycle::StartOutcome &o) {
 // for the MSI, Acer and legacy profiles. The active profile selects the ring
 // geometry (MSI and the Acer service: 2ch / 8-byte frames; legacy: 4ch /
 // 16-byte frames). The capability bits say whether capture is usable now; MSI
-// reports PendingIpc3 until the IPC3 script lands (task 13.3).
+// reports CaptureReady once its service has verified the firmware image against
+// the pinned SHA-256 (start(), before registerService), and PendingIpc3 only in
+// a build without the IPC3 script (task 8.5).
 static_assert(InterfaceInfo::legacyChannels == TGLDmic::kChannels &&
               InterfaceInfo::legacyFrameBytes == TGLDmic::kFrameBytes,
               "legacy getInfo geometry must match the kext ring format");
@@ -793,32 +798,34 @@ bool TGLDmic::captureAcer() {
 
  
 // ---------------- On-demand capture service, parameterized by profile (task 8.6) ----
-// One implementation for the Acer and MSI services; each passes its IPC3 script.
-// Acer: the hardware-proven RC1 sequence. MSI: pending the live trace (task 13.3),
-// so its descriptor is empty and available() is false.
+// One implementation for the Acer and MSI services; each passes its IPC3 script
+// (CaptureProfile::kAcerScript / kMsiScript). Acer: the hardware-proven RC1
+// sequence. MSI: the owner's Linux trace (task 8.5, MsiDmicProfile.hpp).
 namespace {
-constexpr DmicServiceScript kAcerScript = {
-    "acer",
-    AcerDmic::setup, COUNT(AcerDmic::setup), AcerDmic::start, COUNT(AcerDmic::start),
-    AcerDmic::stop, COUNT(AcerDmic::stop), AcerDmic::teardown, COUNT(AcerDmic::teardown),
-    "acer-service-setup", "acer-service-start", "acer-service-stop", "acer-service-free", "acer-service-teardown",
-};
-// MSI IPC3 script: DEFERRED to the live MSI trace (task 13.3), never fabricated
-// or Acer-copied (MsiDmicProfile.hpp). Fill these from the captured MsiDmic
-// arrays and flip MsiDmic::ipc3ScriptAvailable together.
-constexpr DmicServiceScript kMsiScript = {
-    "msi",
-    nullptr, 0, nullptr, 0, nullptr, 0, nullptr, 0,
-    "msi-service-setup", "msi-service-start", "msi-service-stop", "msi-service-free", "msi-service-teardown",
-};
-static_assert(kAcerScript.available(), "Acer service script must be complete");
-static_assert(kMsiScript.available() == MsiDmic::ipc3ScriptAvailable,
-              "MsiDmic::ipc3ScriptAvailable must match the wired MSI service script");
+using CaptureProfile::kAcerScript;
+using CaptureProfile::kMsiScript;
+static_assert(kMsiScript.setup == MsiDmic::setup && kMsiScript.teardown == MsiDmic::teardown,
+              "the MSI service replays the MSI arrays");
+// The ring, page table and BDL above use one geometry; every profile must agree.
+static_assert(CaptureProfile::kLegacy.hdaFormat == FMT_48K_32BIT_4CH && CaptureProfile::kLegacy.frameBytes == FRAME_BYTES &&
+              CaptureProfile::kMsi.ringBytes == RING_BYTES && CaptureProfile::kMsi.periodBytes == PERIOD_BYTES &&
+              CaptureProfile::pages(CaptureProfile::kMsi) == PAGES && CaptureProfile::pages(CaptureProfile::kAcer) == PAGES,
+              "profile geometry must match the capture buffers");
 // Requirement 8.3: trigger-stop + DMA stop/reset fit the 2 s stop budget.
 static_assert(Lifecycle::stopFitsBudget(Lifecycle::kTriggerStopMsgs), "pipeline stop exceeds 2 s budget");
+// The MSI stop list is TRIG_STOP, PCM_FREE: stopService sends [0] before the
+// DMA stop and [1] after it (commands checked in tests/host_msi_script.cpp).
+static_assert(COUNT(MsiDmic::stop) == Lifecycle::kTriggerStopMsgs + 1, "MSI stop list must be TRIG_STOP, PCM_FREE");
 // Task 10.3: the whole sleep quiesce (stop list + teardown + DSP power-down) is bounded.
 static_assert(SleepWake::quiesceFitsBudget(COUNT(AcerDmic::stop), COUNT(AcerDmic::teardown)),
               "Acer sleep quiesce exceeds its budget");
+// Task 10.3 / 8.5: MSI worst case 2 stop + 8 teardown messages: 5.17 s nominal,
+// 10.34 s with the poll-overhead factor, within the 15 s sleep budget.
+static_assert(SleepWake::quiesceFitsBudget(COUNT(MsiDmic::stop), COUNT(MsiDmic::teardown)),
+              "MSI sleep quiesce exceeds its budget");
+static_assert(FailureIsolation::startFitsBudget(COUNT(MsiDmic::setup), COUNT(MsiDmic::start),
+                                                COUNT(MsiDmic::stop), COUNT(MsiDmic::teardown)),
+              "MSI start attempt exceeds its budget");
 static_assert(SleepWake::quiesceFitsBudget(COUNT(kIpc_stop), COUNT(kIpc_teardown)),
               "legacy sleep quiesce exceeds its budget");
 // Task 10.4 (Req 12.3): one start attempt, including its rollback, is bounded.
@@ -847,11 +854,11 @@ bool TGLDmic::msiStartPending() const {
 void TGLDmic::reportMsiPending() {
     captureState = 0;
     snprintf(captureResult, sizeof(captureResult),
-             "PENDING MSI IPC3 capture script (task 13.3); no DSP/HDA write");
+             "PENDING MSI IPC3 capture script (not in this build); no DSP/HDA write");
     setProperty("MsiCaptureReady", false);
     setProperty("MsiCapturePending", true);
     if (!msiPendingLogged) {
-        LOG("msi: capture requested but IPC3 script pending (task 13.3) - "
+        LOG("msi: capture requested but this build has no MSI IPC3 script - "
             "refusing before any DSP/HDA write (service stays idle, DSP not powered)");
         msiPendingLogged = true;
     }

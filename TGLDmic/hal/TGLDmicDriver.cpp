@@ -272,7 +272,7 @@ static uint64_t infoField(const uint64_t *info, uint32_t count, int index) {
     return info && count > (uint32_t)index ? info[index] : 0;
 }
 // The one log line for a service's terminal refusal: expected and actual interface version and
-// the registry entry ID. PendingIpc3 is the expected MSI state today, so it is default level.
+// the registry entry ID. PendingIpc3 (an MSI kext built without its IPC3 script) is default level.
 static void logTerminal(EnhancedAudio::Refusal r, const uint64_t *info, uint32_t count, uint64_t service) {
     using EnhancedAudio::Refusal;
     const uint64_t ver = infoField(info, count, kTGLDmicInfoVersion), profile = infoField(info, count, kTGLDmicInfoProfile),

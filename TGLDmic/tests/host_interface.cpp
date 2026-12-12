@@ -58,10 +58,16 @@ int main() {
                   kTGLDmicCapFirmwareOk == 4u && kTGLDmicCapFirmwareFail == 8u, "cap bits");
 
     // --- field values per profile -----------------------------------------------
+    // Shipped MSI profile (task 8.5: IPC3 script built in), before the firmware
+    // check, after a match, after a mismatch.
+    static_assert(MsiDmic::ipc3ScriptAvailable, "shipped MSI profile carries the IPC3 script (task 8.5)");
     const Inputs msi    {Family::AlderLake, true,  MsiDmic::ipc3ScriptAvailable, false, false, InterfaceInfo::kFwUnchecked};
     const Inputs msiOk  {Family::AlderLake, true,  MsiDmic::ipc3ScriptAvailable, false, false, InterfaceInfo::kFwVerified};
     const Inputs msiBad {Family::AlderLake, true,  MsiDmic::ipc3ScriptAvailable, false, false, InterfaceInfo::kFwRejected};
-    const Inputs msiCap {Family::AlderLake, true,  true,  false, false, InterfaceInfo::kFwVerified};  // after task 13.3
+    // A profile without an IPC3 script (msiCaptureReady false): pending.
+    const Inputs noScr   {Family::AlderLake, true, false, false, false, InterfaceInfo::kFwUnchecked};
+    const Inputs noScrOk {Family::AlderLake, true, false, false, false, InterfaceInfo::kFwVerified};
+    const Inputs noScrBad{Family::AlderLake, true, false, false, false, InterfaceInfo::kFwRejected};
     const Inputs acer   {Family::AlderLake, false, false, true,  true,  InterfaceInfo::kFwUnchecked};
     const Inputs legacy {Family::Legacy,    false, false, false, false, InterfaceInfo::kFwUnchecked};
     const Inputs adlObs {Family::AlderLake, false, false, false, false, InterfaceInfo::kFwUnchecked};
@@ -70,11 +76,20 @@ int main() {
     assert(InterfaceInfo::profileId(msi) == kTGLDmicProfileMsi);
     assert(InterfaceInfo::channels(msi) == MsiDmic::channels && MsiDmic::channels == 2);
     assert(InterfaceInfo::frameBytes(msi) == MsiDmic::frameBytes && MsiDmic::frameBytes == 8);
-    static_assert(!MsiDmic::ipc3ScriptAvailable, "test expects the IPC3 script to be pending (task 13.3)");
-    assert(InterfaceInfo::capabilityBits(msi) == kTGLDmicCapPendingIpc3);
-    assert(InterfaceInfo::capabilityBits(msiOk) == (kTGLDmicCapPendingIpc3 | kTGLDmicCapFirmwareOk));
-    assert(InterfaceInfo::capabilityBits(msiBad) == (kTGLDmicCapPendingIpc3 | kTGLDmicCapFirmwareFail));
-    assert(InterfaceInfo::capabilityBits(msiCap) == (kTGLDmicCapCaptureReady | kTGLDmicCapFirmwareOk));
+    // Capture-ready only after the pinned firmware SHA-256 matched (the MSI
+    // service checks it before registerService); pending-IPC3 never set.
+    assert(InterfaceInfo::capabilityBits(msi) == 0);
+    assert(InterfaceInfo::capabilityBits(msiOk) == (kTGLDmicCapCaptureReady | kTGLDmicCapFirmwareOk));
+    assert(InterfaceInfo::capabilityBits(msiBad) == kTGLDmicCapFirmwareFail);
+    assert(InterfaceInfo::capabilityBits(noScr) == kTGLDmicCapPendingIpc3);
+    assert(InterfaceInfo::capabilityBits(noScrOk) == (kTGLDmicCapPendingIpc3 | kTGLDmicCapFirmwareOk));
+    assert(InterfaceInfo::capabilityBits(noScrBad) == (kTGLDmicCapPendingIpc3 | kTGLDmicCapFirmwareFail));
+    for (const Inputs *in : {&msi, &msiOk, &msiBad, &noScr, &noScrOk, &noScrBad}) {
+        const uint32_t c = InterfaceInfo::capabilityBits(*in);
+        assert(!((c & kTGLDmicCapCaptureReady) && (c & kTGLDmicCapPendingIpc3)));
+        assert(!((c & kTGLDmicCapFirmwareOk) && (c & kTGLDmicCapFirmwareFail)));
+        assert(!(c & kTGLDmicCapCaptureReady) || (c & kTGLDmicCapFirmwareOk));
+    }
 
     // Acer: unchanged from version 1 (2ch / 8 bytes, capture ready, no SHA check).
     assert(InterfaceInfo::profileId(acer) == kTGLDmicProfileAcer);
@@ -91,8 +106,10 @@ int main() {
 
     // --- HAL reader over the replies the kext would send ------------------------
     uint64_t info[kTGLDmicInfoCount];
-    fillInfo(msi, kTGLDmicStateService | kTGLDmicStatePending, info);
+    fillInfo(msiOk, kTGLDmicStateService, info);
     assert(checkInfo(info, kTGLDmicInfoCount) == InfoStatus::Ok);       // matching version: MSI compatible
+    fillInfo(noScr, kTGLDmicStateService | kTGLDmicStatePending, info);
+    assert(checkInfo(info, kTGLDmicInfoCount) == InfoStatus::Ok);
     fillInfo(acer, kTGLDmicStateService, info);
     assert(checkInfo(info, kTGLDmicInfoCount) == InfoStatus::Ok);       // matching version: Acer compatible
     fillInfo(legacy, kTGLDmicStateService | kTGLDmicStateDspUp, info);

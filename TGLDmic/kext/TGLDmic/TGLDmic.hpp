@@ -15,23 +15,9 @@
 
 struct IpcMsg;   // IpcReplay.hpp
 namespace InterfaceInfo { struct Inputs; }   // InterfaceInfo.hpp (getInfo field derivation)
-// IPC3 message script of one on-demand capture profile (task 8.6). The Acer and
-// MSI services share one start/stop/finish implementation parameterized by this
-// descriptor. A profile whose script is not yet captured (MSI until task 13.3)
-// has null arrays: available() is false and the service refuses before any
-// DSP/HDA write.
-struct DmicServiceScript {
-    const char *tag;                                  // log prefix ("acer", "msi")
-    const IpcMsg *setup;    uint32_t setupCount;      // pipeline/DAI/PCM_PARAMS
-    const IpcMsg *start;    uint32_t startCount;      // STREAM_TRIG_START
-    const IpcMsg *stop;     uint32_t stopCount;       // [0] TRIG_STOP, [1] PCM_FREE
-    const IpcMsg *teardown; uint32_t teardownCount;   // COMP/BUFFER/PIPE_FREE
-    const char *phaseSetup, *phaseStart, *phaseStop, *phaseFree, *phaseTeardown;
-    constexpr bool available() const {
-        return setup && setupCount && start && startCount && stop && stopCount >= 2 &&
-               teardown && teardownCount;
-    }
-};
+// IPC3 message script of one on-demand capture profile (task 8.6). Defined in
+// CaptureProfile.hpp (host-tested), with the Acer and MSI descriptors.
+struct DmicServiceScript;
 
 // TGLDmic: Digital Microphone driver for Intel Tiger Lake (cAVS 2.5) and
 // Comet Lake / Cannon Lake / Coffee Lake (cAVS 1.8), including ThinkPad X1 Carbon Gen 7.
@@ -96,9 +82,10 @@ private:
     // run startService/stopService/finishService with their DmicServiceScript,
     // and both go through Lifecycle::clientStart/clientStop (Lifecycle.hpp).
     // msiService is the opted-in on-demand DSP service (-tgldmicmsisvc);
-    // msiDspOwned tracks DSP ownership for the power-down. The MSI IPC3 script is
-    // deferred to the live trace (task 13.3): while MsiDmic::ipc3ScriptAvailable
-    // is false the service performs NO DSP/HDA write and reports a pending state.
+    // msiDspOwned tracks DSP ownership for the power-down. The MSI IPC3 script
+    // comes from the owner's Linux trace (task 8.5). A build whose
+    // MsiDmic::ipc3ScriptAvailable is false performs NO DSP/HDA write and
+    // reports a pending state.
     bool msiService {false};
     // Matched MSI board without -tgldmicmsisvc (task 10.2): maps BAR0 and
     // publishes read-only register state for hardware checks H1-H8. The write
