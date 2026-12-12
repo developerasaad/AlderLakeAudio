@@ -47,6 +47,14 @@
 #include "DmaClock.hpp"
 #include "VersionGuard.hpp"
 
+// Build stamp (task 9.4, Requirements 8.10, 13.1): the kTGLDmicInterfaceVersion this binary was
+// compiled with, as a plain string, so scripts/build-hal.sh and the installer can read it from the
+// built plug-in (strings) and compare it with the kext's value without loading either.
+#define TGLDMIC_STAMP_STR2(x) #x
+#define TGLDMIC_STAMP_STR(x) TGLDMIC_STAMP_STR2(x)
+__attribute__((used)) static const char kTGLDmicHALInterfaceStamp[] =
+    "TGLDmicHALInterfaceVersion=" TGLDMIC_STAMP_STR(kTGLDmicInterfaceVersion);
+
 #define kPlugIn_BundleID   "com.labrouss.TGLDmic.driver"
 // Upstream name, kept for every profile (task 9.1 review, evidence/dmic-hal.md): "Internal
 // Microphone" is the macOS term for a laptop's own mic and "(TGLDmic)" separates it from the
