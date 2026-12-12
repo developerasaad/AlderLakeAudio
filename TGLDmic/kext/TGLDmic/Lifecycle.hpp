@@ -161,4 +161,16 @@ constexpr bool stopFitsBudget(uint32_t triggerStopMsgs) {
     return kPollOverheadFactor * pipelineStopWorstUs(triggerStopMsgs) <= kStopBudgetUs;
 }
 
+// --- Buffer release on the last close (task 13.2, Requirements 8.11, 12.5) ---
+// The HAL maps the capture ring through its user client before the kernel
+// start, and unmaps it and closes the client after the kernel stop (StopIO,
+// closeKernel). So the ring stays allocated while any user client is open (an
+// open client may hold the mapping). It is released, with the session
+// buffers, when the last client closes, no client is started and no DMA is
+// quarantined (a quarantined engine may still address its memory). The next
+// mapping allocates a fresh ring (ensureCaptureBuffers).
+constexpr bool releaseBuffersOnClose(uint32_t openClients, uint32_t startedClients, bool quarantined) {
+    return openClients == 0 && startedClients == 0 && !quarantined;
+}
+
 }  // namespace Lifecycle

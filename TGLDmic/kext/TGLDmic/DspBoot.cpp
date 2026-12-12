@@ -353,7 +353,9 @@ bool TGLDmic::bootDsp() {
         fail("MSI IPC3 script pending (task 13.3)", 0);
         return false;
     }
+    lastBootFailed = bootState == 2;   // a failed boot stays at 2 until the next attempt
     bootState = 0;
+    bootAttempts++;
     LOG("boot: === phase 2 DSP boot attempt (%s) ===", platformName());
     if (!ready || !memoryDecoded() || !inD0()) { fail("controller not ready", 0); return false; }
     if (!ppOffset || !numOut || numIn + numOut > 30) { fail("invalid PP or stream count", numOut); return false; }
@@ -531,7 +533,12 @@ bool TGLDmic::bootDsp() {
         // Trace FSR state/module/halted changes until FW_ENTERED, HALTED or 3 s. The wait field toggles
         // (wait 5 = DMA buffer full) every ~32 KB during the load: count those, don't log them.
         uint32_t lastFsr = d32(DSP::ROM_STATUS), t = 0, waitToggles = 0;
-        LOG("boot: t=0us FSR 0x%08x", lastFsr);
+        // Task 13.2 (Req 12.4): every on-demand start boots the DSP again, and
+        // these lines carry timings, so the rate limit would not catch them.
+        // The per-change trace runs on the first boot since load and after a
+        // failed boot; other boots log the trace-end summary only.
+        const bool traceFsr = bootAttempts == 1 || lastBootFailed;
+        if (traceFsr) LOG("boot: t=0us FSR 0x%08x", lastFsr);
         while (t < FailureIsolation::kFwLoadTraceUs) {
             IODelay(20); t += 20;
             uint32_t f = d32(DSP::ROM_STATUS);
@@ -539,7 +546,7 @@ bool TGLDmic::bootDsp() {
             bool onlyWait = ((f ^ lastFsr) & ~0x0F000000u) == 0;
             lastFsr = f;
             if (onlyWait) { waitToggles++; continue; }
-            if (logRing && logRing->getCount() < 120)
+            if (traceFsr && logRing && logRing->getCount() < 120)
                 LOG("boot: t=%uus FSR 0x%08x (mod %u wait %u state 0x%x%s) DPIB %u, %u wait toggles", t, f, (f >> 28) & 7,
                     (f >> 24) & 0xF, f & FSR_MASK, (f & 0x80000000u) ? " HALTED" : "", r32(dpib), waitToggles);
             if ((f & FSR_MASK) == FSR_FW_ENTERED || (f & 0x80000000u)) break;

@@ -10,6 +10,8 @@
 #include "Lifecycle.hpp"
 #include "SleepWake.hpp"
 #include "FailureIsolation.hpp"
+#include "LogLimit.hpp"
+#include <IOKit/IOLocks.h>
 
 struct IpcMsg;   // IpcReplay.hpp
 namespace InterfaceInfo { struct Inputs; }   // InterfaceInfo.hpp (getInfo field derivation)
@@ -136,10 +138,20 @@ private:
     bool ready {false};              // controller decoded + GCAP sane
     uint32_t badReads {0};
     OSArray *logRing {nullptr};      // last log lines, published as "Log" (IOLog may not reach `log show`)
+    // Task 13.2 (Requirement 12.4): every logLine goes through logLimit, keyed
+    // by its text (logKeyed: by a fixed key), at most once per 60 s. logLock
+    // (allocated first in start, freed in free) serializes the table and the
+    // ring between the IOKit start thread, the work loop and the PM thread.
+    IOLock *logLock {nullptr};
+    LogLimit::Table<128> logLimit {};
+    uint32_t logSuppressed {0};      // lines dropped by the limit, published as "LogSuppressed"
+    void emitLine(uint64_t key, char *buf, size_t cap);
 
     bool memoryDecoded();
     bool tryInit();
+    bool gcapRangeLogged {false};    // tryInit: implausible GCAP stream count, logged once
     void logLine(const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+    void logKeyed(const char *key, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 
     bool inD0();
     uint32_t r32(uint32_t off) { return *reinterpret_cast<volatile uint32_t *>(hda + off); }
@@ -147,7 +159,7 @@ private:
     uint8_t  r8(uint32_t off)  { return hda[off]; }
     uint32_t d32(uint32_t off) { return *reinterpret_cast<volatile uint32_t *>(dsp + off); }
 
-    void walkCapabilities();
+    void walkCapabilities(bool verbose);
     void snapshot(bool verbose);
     void publish();
     static void timerFired(OSObject *owner, IOTimerEventSource *sender);
@@ -156,6 +168,8 @@ private:
     bool bootRequested {false};
     bool keepRunning {false};
     uint32_t bootState {0};           // 0 idle, 1 done ok, 2 failed
+    uint32_t bootAttempts {0};        // boots since load; the per-change FSR trace runs on the first
+    bool lastBootFailed {false};      // and after a failed boot only (task 13.2, Req 12.4)
     char bootResult[96] {};
     FailureIsolation::Gating gatingState {};   // DSP clock/power gating change and its saved bits (K11)
     DmaBuffer clBuf, bdlBuf;
@@ -272,6 +286,16 @@ private:
     bool setupDone {false}, triggered {false};
     uint32_t startCount {0};
     uint64_t generation {0};
+    // Open user clients (task 13.2, Req 8.11, 12.5). When the last one closes
+    // with no client started and no DMA quarantined, the capture ring and the
+    // session buffers are released (Lifecycle::releaseBuffersOnClose), so no
+    // DMA buffer outlives the final stop and close.
+    uint32_t openClients {0};
+    void clientOpened();              // TGLDmicUserClient::start (once per client; friend)
+    void clientClosed();              // TGLDmicUserClient close/stop (once per client; friend)
+    static IOReturn gatedClientOpened(OSObject *o, void *, void *, void *, void *);
+    static IOReturn gatedClientClosed(OSObject *o, void *, void *, void *, void *);
+    uint32_t dmaBuffersHeld() const;  // DmaBuffers with memory, published as "DmaBuffersHeld"
     IOCommandGate *gate {nullptr};
     static IOReturn gatedStart(OSObject *o, void *, void *, void *, void *);
     static IOReturn gatedStop(OSObject *o, void *, void *, void *, void *);

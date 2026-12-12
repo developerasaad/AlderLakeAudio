@@ -251,6 +251,88 @@ void testRandomSequences() {
     assert(runs == 4u * 300u * 60u);
 }
 
+// --- Task 13.2 (Requirements 8.11, 12.5): ring release on the last close ----
+// Model of the kext's user-client accounting (TGLDmic::gatedClientOpened /
+// gatedClientClosed, TGLDmicUserClient::leaveOwner) and of ringMemory's lazy
+// allocation, driven through Lifecycle::releaseBuffersOnClose.
+struct RingModel {
+    uint32_t open = 0, started = 0;
+    bool quarantined = false, ring = false;
+    unsigned allocs = 0, frees = 0;
+    struct Client { bool open = false, mapped = false, started = false; };
+    void openClient(Client &c) { assert(!c.open); c.open = true; ++open; }
+    void map(Client &c) { assert(c.open); if (!ring) { ring = true; ++allocs; } c.mapped = true; }   // ringMemory
+    void start(Client &c) { assert(c.open && !c.started); c.started = true; ++started; }
+    void stop(Client &c) { if (c.started) { c.started = false; --started; } }
+    void unmap(Client &c) { c.mapped = false; }
+    void close(Client &c) {                       // clientClose / stop: stop first, then count out
+        assert(c.open);
+        stop(c);
+        c.mapped = false;                         // the client's mappings go with it
+        c.open = false; --open;
+        if (releaseBuffersOnClose(open, started, quarantined) && ring) { ring = false; ++frees; }
+    }
+};
+
+void testBufferReleaseOnClose() {
+    static_assert(releaseBuffersOnClose(0, 0, false), "last close, nothing started: release");
+    static_assert(!releaseBuffersOnClose(1, 0, false), "another client is open");
+    static_assert(!releaseBuffersOnClose(0, 1, false), "a client is still started");
+    static_assert(!releaseBuffersOnClose(0, 0, true), "a quarantined DMA keeps its memory");
+    // 50 HAL sessions (StartIO: open, map, start; StopIO: stop, unmap, close),
+    // each followed by a publication probe (open, getInfo, close; no map).
+    RingModel m;
+    RingModel::Client hal, probe;
+    for (int i = 0; i < 50; i++) {
+        m.openClient(hal); m.map(hal); m.start(hal);
+        assert(m.ring && m.started == 1);
+        m.stop(hal); m.unmap(hal); m.close(hal);
+        assert(!m.ring && m.open == 0 && m.started == 0);
+        m.openClient(probe); m.close(probe);
+        assert(!m.ring);
+    }
+    assert(m.allocs == 50 && m.frees == 50);
+    // A second open client keeps the ring until it closes too.
+    RingModel::Client other;
+    m.openClient(other); m.map(other);
+    m.openClient(hal); m.map(hal); m.start(hal); m.stop(hal); m.close(hal);
+    assert(m.ring && other.mapped);
+    m.close(other);
+    assert(!m.ring && m.allocs == m.frees);
+    // A client that dies while started is stopped, then counted out.
+    m.openClient(hal); m.map(hal); m.start(hal); m.close(hal);
+    assert(!m.ring && m.started == 0 && m.allocs == m.frees);
+    // A quarantined DMA keeps its memory after the last close (until reboot).
+    m.quarantined = true;
+    m.openClient(hal); m.map(hal); m.start(hal); m.stop(hal); m.close(hal);
+    assert(m.ring && m.allocs == m.frees + 1);
+    // Random sequences over three clients: an open mapped client always has
+    // its ring; with every client closed and no quarantine nothing is held.
+    uint32_t seed = 0x13025u;
+    auto rnd = [&seed](uint32_t n) { seed = seed * 1103515245u + 12345u; return (seed >> 16) % n; };
+    unsigned steps = 0;
+    for (int run = 0; run < 200; run++) {
+        RingModel r;
+        RingModel::Client c[3];
+        for (int s = 0; s < 100; s++, steps++) {
+            RingModel::Client &k = c[rnd(3)];
+            switch (rnd(5)) {
+                case 0: if (!k.open) r.openClient(k); break;
+                case 1: if (k.open) r.map(k); break;
+                case 2: if (k.open && !k.started) r.start(k); break;
+                case 3: r.stop(k); if (rnd(2)) r.unmap(k); break;
+                default: if (k.open) r.close(k); break;
+            }
+            for (const auto &x : c) if (x.open && x.mapped) assert(r.ring);
+            if (r.open == 0) assert(!r.ring && r.started == 0);
+            assert(r.allocs - r.frees == (r.ring ? 1u : 0u));
+        }
+        for (auto &x : c) if (x.open) r.close(x);
+        assert(!r.ring && r.allocs == r.frees);
+    }
+    assert(steps == 20000);
+}
+
 }  // namespace
 
 int main() {
@@ -261,7 +343,9 @@ int main() {
     testRollback();
     testBoundedStop();
     testRandomSequences();
+    testBufferReleaseOnClose();
     std::printf("host_lifecycle: all lifecycle checks passed "
-                "(gate, pending-IPC3 guard, order, refcount, rollback, 2 s stop budget, 72000 random steps)\n");
+                "(gate, pending-IPC3 guard, order, refcount, rollback, 2 s stop budget, 72000 random steps, "
+                "ring release on the last close: 50 sessions + 20000 random steps)\n");
     return 0;
 }
