@@ -8,6 +8,7 @@
 #include "MsiDmicProfile.hpp"
 #include "EnhancedChecks.hpp"
 #include "Lifecycle.hpp"
+#include "InterfaceInfo.hpp"
 #include "TGLDmicShared.h"
 #include <IOKit/IOLib.h>
 #include <kern/clock.h>
@@ -387,6 +388,39 @@ uint32_t TGLDmic::stateBits() {
            (serviceMode ? kTGLDmicStateService : 0u) |
            (msiStartPending() ? kTGLDmicStatePending : 0u);
 }
+
+// --- getInfo contract fields (task 8.7, Requirement 8.10) -------------------
+// profileId / capabilityBits / captureChannels / captureFrameBytes fill the
+// getInfo reply (indices kTGLDmicInfo* in TGLDmicShared.h). The values come
+// from the pure InterfaceInfo functions, which tests/host_interface.cpp checks
+// for the MSI, Acer and legacy profiles. The active profile selects the ring
+// geometry (MSI and the Acer service: 2ch / 8-byte frames; legacy: 4ch /
+// 16-byte frames). The capability bits say whether capture is usable now; MSI
+// reports PendingIpc3 until the IPC3 script lands (task 13.3).
+static_assert(InterfaceInfo::legacyChannels == TGLDmic::kChannels &&
+              InterfaceInfo::legacyFrameBytes == TGLDmic::kFrameBytes,
+              "legacy getInfo geometry must match the kext ring format");
+static_assert(MsiDmic::rate == TGLDmic::kRate && AcerDmic::rate == TGLDmic::kRate,
+              "getInfo reports one rate (TGLDmic::kRate) for every profile");
+static_assert(MsiDmic::ringBytes == TGLDmic::kRingBytes && AcerDmic::ringBytes == TGLDmic::kRingBytes,
+              "getInfo reports one ring size (TGLDmic::kRingBytes) for every profile");
+
+InterfaceInfo::Inputs TGLDmic::interfaceInputs() const {
+    InterfaceInfo::Inputs in {};
+    in.family = platformFamily == kPlatformAlderLake ? InterfaceInfo::Family::AlderLake
+              : (platformFamily == kPlatformTigerLake || platformFamily == kPlatformCometLake)
+                    ? InterfaceInfo::Family::Legacy : InterfaceInfo::Family::Unknown;
+    in.msiCandidate = msiCandidate;
+    in.msiCaptureReady = MsiDmic::ipc3ScriptAvailable;
+    in.adlBootOnly = adlBootOnly;
+    in.adlService = adlService;
+    in.fwIntegrity = fwIntegrityState;
+    return in;
+}
+uint32_t TGLDmic::profileId() const { return InterfaceInfo::profileId(interfaceInputs()); }
+uint32_t TGLDmic::capabilityBits() const { return InterfaceInfo::capabilityBits(interfaceInputs()); }
+uint32_t TGLDmic::captureChannels() const { return InterfaceInfo::channels(interfaceInputs()); }
+uint32_t TGLDmic::captureFrameBytes() const { return InterfaceInfo::frameBytes(interfaceInputs()); }
 
 bool TGLDmic::captureTest() {
     captureState = 0;

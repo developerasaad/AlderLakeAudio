@@ -67,7 +67,10 @@ jobs:
           ls -l pkgcheck/Scripts 2>/dev/null || (cd pkgcheck && mkdir s && cd s && gzip -dc ../Scripts | cpio -i 2>/dev/null; ls -l)
           rm -rf pkgcheck
           # product archive: logo background, title, welcome/conclusion pages
-          sed "s/@VERSION@/$V/" pkg/distribution.xml > pkgparts/distribution.xml
+          # interface version: the one definition in TGLDmicShared.h (Requirement 8.10)
+          IFV=$(sed -nE 's/^#define kTGLDmicInterfaceVersion +([0-9]+).*/\1/p' kext/TGLDmic/TGLDmicShared.h)
+          test -n "$IFV"
+          sed -e "s/@VERSION@/$V/" -e "s/@INTERFACE@/$IFV/" pkg/distribution.xml > pkgparts/distribution.xml
           productbuild --distribution pkgparts/distribution.xml --resources pkg/resources \
                        --package-path pkgparts --version "$V" "dist/TGLDmic-$V.pkg"
           pkgutil --check-signature "dist/TGLDmic-$V.pkg" || true

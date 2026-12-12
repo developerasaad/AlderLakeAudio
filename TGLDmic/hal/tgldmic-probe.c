@@ -31,10 +31,13 @@ int main(int argc, char **argv) {
     IOObjectRelease(svc);
     if (kr) { fprintf(stderr, "IOServiceOpen: 0x%x\n", kr); return 1; }
 
-    uint64_t info[6] = {0}; uint32_t n = 6;
+    uint64_t info[kTGLDmicInfoCount] = {0}; uint32_t n = kTGLDmicInfoCount;
     kr = IOConnectCallScalarMethod(c, kTGLDmicMethodGetInfo, NULL, 0, info, &n);
-    printf("info: kr=0x%x version %llu state 0x%llx rate %llu ch %llu ring %llu frame %llu\n",
-           kr, info[0], info[1], info[2], info[3], info[4], info[5]);
+    printf("info: kr=0x%x version %llu (probe built for %d) state 0x%llx rate %llu ch %llu ring %llu frame %llu"
+           " profile %llu caps 0x%llx\n",
+           kr, info[kTGLDmicInfoVersion], kTGLDmicInterfaceVersion, info[kTGLDmicInfoState],
+           info[kTGLDmicInfoRate], info[kTGLDmicInfoChannels], info[kTGLDmicInfoRingBytes],
+           info[kTGLDmicInfoFrameBytes], info[kTGLDmicInfoProfile], info[kTGLDmicInfoCaps]);
 
     mach_vm_address_t addr = 0; mach_vm_size_t size = 0;
     kr = IOConnectMapMemory64(c, kTGLDmicRingMemoryType, mach_task_self(), &addr, &size, kIOMapAnywhere);

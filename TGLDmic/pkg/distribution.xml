@@ -9,7 +9,7 @@
     <installation-check script="tgldmic_check()"/>
     <script><![CDATA[
 var PKG_VERSION = '@VERSION@';
-var PKG_INTERFACE = 1;
+var PKG_INTERFACE = @INTERFACE@;   // kTGLDmicInterfaceVersion, substituted from TGLDmicShared.h at build
 function warn(t, m) { my.result.type = 'Warning'; my.result.title = t; my.result.message = m; return false; }
 function stop(t, m) { my.result.type = 'Fatal';   my.result.title = t; my.result.message = m; return false; }
 function tgldmic_check() {
