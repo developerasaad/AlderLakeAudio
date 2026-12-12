@@ -12,6 +12,15 @@
 // per-profile string (EnhancedAudio::deviceUID), and it is a plain built-in input device, so the
 // macOS microphone permission applies to every client.
 //
+// Volume and mute (task 9.2): the input volume and mute controls are applied here, in ReadInput,
+// as one effective gain (EnhancedAudio::planGain) published to the IO thread through a lock-free
+// atomic. The setters run on coreaudiod's property threads and persist the values through the
+// host storage, so they survive a coreaudiod restart. EnhancedAudio::kDspGainControl marks the
+// hook for the DSP gain component, which waits for the MSI IPC3 script (task 13.3).
+//
+// Zero time stamps (task 9.2): EnhancedAudio::DmaClock (DmaClock.hpp) turns the kernel's DMA
+// position reports into one stamp per ring, so the device clock follows the DSP's DMA.
+//
 // Structure follows Apple's NullAudio AudioServerPlugIn sample: one plug-in object, one device,
 // one input stream, one input volume control.
 
@@ -27,6 +36,7 @@
 #include <dispatch/dispatch.h>
 #include "../kext/TGLDmic/TGLDmicShared.h"
 #include "EnhancedAudio.hpp"
+#include "DmaClock.hpp"
 
 #define kPlugIn_BundleID   "com.labrouss.TGLDmic.driver"
 // Upstream name, kept for every profile (task 9.1 review, evidence/dmic-hal.md): "Internal
@@ -50,11 +60,15 @@ static constexpr UInt32 kInternalMicSource = 0x696d6963u;
 static const AudioObjectPropertyElement kElementMain = 0;   // kAudioObjectPropertyElementMain (macOS 12 SDK name)
 static const Float64 kSampleRate = 48000.0;              // ticks/frame base; must equal the published rate
 static const UInt32 kChannels = EnhancedAudio::kDeviceChannels;   // exposed to Core Audio (Req 8.2)
-static const UInt32 kZeroTimeStampPeriod = 4096;
 static UInt32 gRingFrames = 4096, gSourceChannels = 4, gFrameBytes = 16;
 static const UInt32 kSafetyOffset = 256;
 static const UInt32 kLatency = 48;                       // ~1 ms DSP period
-static const Float32 kVolumeMinDB = 0.0f, kVolumeMaxDB = 36.0f, kVolumeDefaultDB = 12.0f;
+using EnhancedAudio::kVolumeMinDB;
+using EnhancedAudio::kVolumeMaxDB;
+using EnhancedAudio::kVolumeDefaultDB;
+// Host storage keys (CopyFromStorage / WriteToStorage; the host scopes them to this plug-in).
+#define kStorageKey_InputVolumeDB "InputVolumeDB"         // CFNumber, dB
+#define kStorageKey_InputMute     "InputMute"             // CFBoolean
 
 static os_log_t gLog = OS_LOG_DEFAULT;                    // replaced in Initialize
 #define LOG(...) os_log(gLog, __VA_ARGS__)
@@ -76,66 +90,39 @@ static bool published() { return gPublished.load(std::memory_order_acquire); }
 // ------------------------------------------------------------------------------------------------
 // State
 // ------------------------------------------------------------------------------------------------
-static pthread_mutex_t gStateMutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t gStateMutex = PTHREAD_MUTEX_INITIALIZER;   // plug-in reference count
 static AudioServerPlugInHostRef gHost = nullptr;
 static UInt32 gRefCount = 0;
-static UInt64 gIORunning = 0;
-static std::atomic<Float32> gVolumeDB { kVolumeDefaultDB };
-static std::atomic<Float32> gGain { 3.9810717f };
-static std::atomic<bool> gMuted { false };            // 10^(24/20)
 static int gChannelMode = 0;                             // 0: ch0/1, 1: ch2/3, 2: 4ch blend
+
+// Input volume and mute (task 9.2, Requirements 8.5, 8.6). gControlMutex serializes the setters
+// (property threads only). The getters read the atomics. The IO thread reads only gHalGain, the
+// effective gain from EnhancedAudio::planGain (0 when muted): one lock-free atomic load per buffer,
+// no lock, allocation, system call or log on its gain/mute path.
+static pthread_mutex_t gControlMutex = PTHREAD_MUTEX_INITIALIZER;
+static std::atomic<Float32> gVolumeDB { kVolumeDefaultDB };
+static std::atomic<bool> gMuted { false };
+static std::atomic<double> gHalGain { EnhancedAudio::dbToGain(kVolumeDefaultDB) };
+static_assert(std::atomic<double>::is_always_lock_free && std::atomic<Float32>::is_always_lock_free &&
+              std::atomic<bool>::is_always_lock_free, "the IO thread's gain read must be lock-free");
+
+// IO state. gIOMutex is taken by StartIO/StopIO and only try-locked on the IO thread
+// (GetZeroTimeStamp, ReadInput), so the IO thread never waits. gDeviceRunning mirrors
+// gIORunning > 0 for the DeviceIsRunning property, which therefore never contends with IO.
+static pthread_mutex_t gIOMutex = PTHREAD_MUTEX_INITIALIZER;
+static UInt64 gIORunning = 0;
+static std::atomic<bool> gDeviceRunning { false };
 
 // kernel connection
 static io_connect_t gConn = IO_OBJECT_NULL;
 static const int32_t *gRing = nullptr;                    // S32_LE x 4ch interleaved
 static mach_vm_size_t gRingSize = 0;
 
-// time base (IO thread only)
+// Time base. gTicksPerFrame is set once in Initialize. gClock (under gIOMutex) turns the DMA
+// position reports into zero time stamps: least-squares fit of DMA frames against host time,
+// one stamp per ring, re-anchored on every StartIO (EnhancedAudio::DmaClock, DmaClock.hpp).
 static Float64 gTicksPerFrame = 0;
-static UInt64 gTotalFrames = 0, gLastHost = 0, gGeneration = 0;
-static UInt32 gLastPosFrames = 0;
-static UInt64 gTimeStampSeed = 1;
-
-// Zero time stamps: least-squares fit of DMA frame count vs host time over the last ~1.3 s.
-// DPIB advances in ~1 ms chunks; fitting removes that quantization (simulated: 230 Hz -> ~16 Hz
-// period-to-period rate jitter, <1 ppm mean error). Each period's stamp is cached so repeated calls
-// for the same zero sample return the same host time.
-static const int kFitN = 128;
-static UInt64 gFitHost[kFitN];
-static Float64 gFitFrames[kFitN];
-static int gFitCount = 0, gFitHead = 0;
-static UInt64 gZeroSample = UINT64_MAX, gZeroHost = 0;
-
-static void fitReset() { gFitCount = 0; gFitHead = 0; gZeroSample = UINT64_MAX; gZeroHost = 0; }
-
-static void fitAdd(UInt64 host, Float64 frames) {
-    gFitHost[gFitHead] = host; gFitFrames[gFitHead] = frames;
-    gFitHead = (gFitHead + 1) % kFitN;
-    if (gFitCount < kFitN) gFitCount++;
-}
-
-static bool fitHostForSample(Float64 sample, UInt64 *outHost) {
-    if (gFitCount < 16) return false;
-    int first = (gFitHead - gFitCount + kFitN) % kFitN;
-    const UInt64 h0 = gFitHost[first];
-    Float64 mx = 0, my = 0;
-    for (int i = 0; i < gFitCount; i++) { int k = (first + i) % kFitN; mx += (Float64)(gFitHost[k] - h0); my += gFitFrames[k]; }
-    mx /= gFitCount; my /= gFitCount;
-    Float64 sxx = 0, sxy = 0;
-    for (int i = 0; i < gFitCount; i++) {
-        int k = (first + i) % kFitN;
-        Float64 dx = (Float64)(gFitHost[k] - h0) - mx;
-        sxx += dx * dx; sxy += dx * (gFitFrames[k] - my);
-    }
-    if (sxx <= 0) return false;
-    Float64 b = sxy / sxx;                                  // frames per tick
-    if (b <= 0.5 / gTicksPerFrame || b >= 2.0 / gTicksPerFrame) return false;   // implausible
-    Float64 x = (sample - (my - b * mx)) / b;               // ticks after h0 (may be negative)
-    Float64 h = (Float64)h0 + x;
-    if (h <= 0) return false;
-    *outHost = (UInt64)h;
-    return true;
-}
+static EnhancedAudio::DmaClock gClock;
 
 // ---- property-call tracing (first kTraceMax calls) ----
 static std::atomic<int> gTraceCount { 0 };
@@ -151,12 +138,54 @@ static void trace(const char *fn, AudioObjectID obj, const AudioObjectPropertyAd
         a->mElement, size, result);
 }
 
-static Float32 dbToGain(Float32 db) { return powf(10.0f, db / 20.0f); }
-static Float32 dbToScalar(Float32 db) { return (db - kVolumeMinDB) / (kVolumeMaxDB - kVolumeMinDB); }
-static Float32 scalarToDB(Float32 s) {
-    if (s < 0) s = 0;
-    if (s > 1) s = 1;
-    return kVolumeMinDB + s * (kVolumeMaxDB - kVolumeMinDB);
+// ------------------------------------------------------------------------------------------------
+// Input volume and mute (task 9.2, Requirements 8.5, 8.6)
+// ------------------------------------------------------------------------------------------------
+// The one place a control value takes effect. Caller holds gControlMutex (property threads,
+// Initialize); never called on the IO thread.
+static void applyInputGain() {
+    const EnhancedAudio::GainPlan p =
+        EnhancedAudio::planGain(gVolumeDB.load(), gMuted.load(), EnhancedAudio::kDspGainControl);
+    gHalGain.store(p.halGain, std::memory_order_release);
+    // DSP gain hook (Requirement 8.5): unreachable while kDspGainControl is false. After task
+    // 13.3 adds the driver's gain capability and set-gain method, send p.dspDb / p.dspMute to the
+    // kext here when p.dsp is true (IOConnectCallScalarMethod; this is a property thread, not the
+    // IO thread). planGain then sets p.halGain to 1, so the HAL applies no second gain.
+}
+
+// Persistence across coreaudiod restarts and reboots: the host's per-plug-in storage. Caller
+// holds gControlMutex so stored values follow the order of the sets.
+static void storeVolume(Float32 db) {
+    if (!gHost) return;
+    if (CFNumberRef n = CFNumberCreate(kCFAllocatorDefault, kCFNumberFloat32Type, &db)) {
+        gHost->WriteToStorage(gHost, CFSTR(kStorageKey_InputVolumeDB), n);
+        CFRelease(n);
+    }
+}
+static void storeMute(bool muted) {
+    if (gHost) gHost->WriteToStorage(gHost, CFSTR(kStorageKey_InputMute), muted ? kCFBooleanTrue : kCFBooleanFalse);
+}
+// Initialize: the last stored volume (non-finite or missing -> default, else clamped to the
+// range) and mute (a boolean or a number; anything else -> unmuted).
+static void restoreControls() {
+    bool havedB = false, muted = false;
+    Float32 stored = 0;
+    CFPropertyListRef v = nullptr;
+    if (gHost && gHost->CopyFromStorage(gHost, CFSTR(kStorageKey_InputVolumeDB), &v) == kAudioHardwareNoError && v) {
+        havedB = CFGetTypeID(v) == CFNumberGetTypeID() && CFNumberGetValue((CFNumberRef)v, kCFNumberFloat32Type, &stored);
+    }
+    if (v) { CFRelease(v); v = nullptr; }
+    if (gHost && gHost->CopyFromStorage(gHost, CFSTR(kStorageKey_InputMute), &v) == kAudioHardwareNoError && v) {
+        SInt32 n = 0;
+        if (CFGetTypeID(v) == CFBooleanGetTypeID()) muted = CFBooleanGetValue((CFBooleanRef)v);
+        else if (CFGetTypeID(v) == CFNumberGetTypeID() && CFNumberGetValue((CFNumberRef)v, kCFNumberSInt32Type, &n)) muted = n != 0;
+    }
+    if (v) CFRelease(v);
+    pthread_mutex_lock(&gControlMutex);
+    gVolumeDB.store(EnhancedAudio::restoredVolumeDb(havedB, stored));
+    gMuted.store(muted);
+    applyInputGain();
+    pthread_mutex_unlock(&gControlMutex);
 }
 
 // Driver interface version from the kext's registry property
@@ -354,32 +383,17 @@ static void startPublication() {
     if (!seen) applyPublication(EnhancedAudio::Publish::NoService, nullptr, 0);
 }
 
-// Advance gTotalFrames from the DMA write position. Robust against missed ring wraps by checking the
-// elapsed host time (the ring is only 85 ms long).
+// Feeds one kernel position report (TGLDmic::gatedPosition: DPIB byte offset, the host time read
+// right after it, the stream generation) to gClock. Caller holds gIOMutex. False when the call
+// fails or the clock has no anchor; a report the clock rejects (behind the previous one) leaves
+// the existing anchor in use. This Mach call is the only DMA position source the interface has
+// (no shared position page), so GetZeroTimeStamp and ReadInput make it on the IO thread.
 static bool updatePosition() {
     uint64_t out[3] = {}; uint32_t n = 3;
-    if (IOConnectCallScalarMethod(gConn, kTGLDmicMethodGetPosition, nullptr, 0, out, &n) != KERN_SUCCESS) return false;
-    if (n != 3 || out[0] >= (uint64_t)gRingFrames * gFrameBytes || out[1] == 0) return false;
-    UInt32 pos = (UInt32)(out[0] / gFrameBytes);
-    UInt64 host = out[1];
-    if (out[2] != gGeneration || gLastHost == 0) {
-        gGeneration = out[2]; gTotalFrames = pos; gLastPosFrames = pos; gLastHost = host;
-        gTimeStampSeed++;
-        fitReset();
-        fitAdd(host, (Float64)gTotalFrames + 24.0);
-        return true;
-    }
-    if (host < gLastHost) { gLastHost = 0; fitReset(); return false; }
-    UInt64 delta = (pos + gRingFrames - gLastPosFrames) % gRingFrames;
-    Float64 expected = (Float64)(host - gLastHost) / gTicksPerFrame;
-    if (expected > gRingFrames * 0.75) {
-        if (gSourceChannels == 2) { gLastHost=0; fitReset(); return false; }
-        Float64 wraps = floor((expected - (Float64)delta) / gRingFrames + 0.5);
-        if (wraps > 0) delta += (UInt64)wraps * gRingFrames;
-    }
-    gTotalFrames += delta; gLastPosFrames = pos; gLastHost = host;
-    fitAdd(host, (Float64)gTotalFrames + 24.0);       // DPIB is a lower bound: true position ~half a chunk ahead
-    return true;
+    if (IOConnectCallScalarMethod(gConn, kTGLDmicMethodGetPosition, nullptr, 0, out, &n) != KERN_SUCCESS || n != 3)
+        return false;
+    gClock.update(out[0], out[1], out[2]);
+    return gClock.anchored();
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -455,7 +469,9 @@ static OSStatus Initialize(AudioServerPlugInDriverRef inDriver, AudioServerPlugI
     gLog = os_log_create(kPlugIn_BundleID, "driver");
     mach_timebase_info_data_t tb; mach_timebase_info(&tb);
     gTicksPerFrame = (1e9 * (Float64)tb.denom / (Float64)tb.numer) / kSampleRate;
-    LOG("TGLDmic: plug-in initialized, ticks/frame %f", gTicksPerFrame);
+    restoreControls();
+    LOG("TGLDmic: plug-in initialized, ticks/frame %f, input volume %.1f dB%{public}s", gTicksPerFrame,
+        (double)gVolumeDB.load(), gMuted.load() ? " (muted)" : "");
     startPublication();
     return kAudioHardwareNoError;
 }
@@ -722,7 +738,7 @@ static OSStatus GetPropertyDataImpl(AudioServerPlugInDriverRef inDriver, AudioOb
         case kAudioDevicePropertyClockDomain: NEED(sizeof(UInt32)); *u32 = 0; return 0;
         case kAudioDevicePropertyDeviceIsAlive: NEED(sizeof(UInt32)); *u32 = 1; return 0;
         case kAudioDevicePropertyDeviceIsRunning:
-            NEED(sizeof(UInt32)); pthread_mutex_lock(&gStateMutex); *u32 = gIORunning > 0; pthread_mutex_unlock(&gStateMutex); return 0;
+            NEED(sizeof(UInt32)); *u32 = gDeviceRunning.load() ? 1 : 0; return 0;
         case kAudioDevicePropertyDeviceCanBeDefaultDevice: NEED(sizeof(UInt32)); *u32 = a->mScope != kAudioObjectPropertyScopeOutput; return 0;
         case kAudioDevicePropertyDeviceCanBeDefaultSystemDevice: NEED(sizeof(UInt32)); *u32 = 0; return 0;
         case kAudioDevicePropertyLatency: NEED(sizeof(UInt32)); *u32 = a->mScope == kAudioObjectPropertyScopeOutput ? 0 : kLatency; return 0;
@@ -734,7 +750,8 @@ static OSStatus GetPropertyDataImpl(AudioServerPlugInDriverRef inDriver, AudioOb
             return 0;
         }
         case kAudioDevicePropertyIsHidden: NEED(sizeof(UInt32)); *u32 = 0; return 0;
-        case kAudioDevicePropertyZeroTimeStampPeriod: NEED(sizeof(UInt32)); *u32 = kZeroTimeStampPeriod; return 0;
+        case kAudioDevicePropertyZeroTimeStampPeriod:   // one ring: 8192 frames (MSI, Acer), 4096 (legacy)
+            NEED(sizeof(UInt32)); *u32 = EnhancedAudio::zeroTimeStampPeriod(gFormat.ringFrames); return 0;
         case kAudioDevicePropertyPreferredChannelsForStereo: NEED(2 * sizeof(UInt32)); u32[0] = 1; u32[1] = 2; return 0;
         case kAudioDevicePropertyPreferredChannelLayout: {
             UInt32 sz = offsetof(AudioChannelLayout, mChannelDescriptions) + kChannels * sizeof(AudioChannelDescription);
@@ -811,19 +828,25 @@ static OSStatus GetPropertyDataImpl(AudioServerPlugInDriverRef inDriver, AudioOb
         case kAudioObjectPropertyOwnedObjects: *outDataSize = 0; return 0;
         case kAudioControlPropertyScope: NEED(sizeof(AudioObjectPropertyScope)); *u32 = kAudioObjectPropertyScopeInput; return 0;
         case kAudioControlPropertyElement: NEED(sizeof(AudioObjectPropertyElement)); *u32 = kElementMain; return 0;
-        case kAudioLevelControlPropertyScalarValue: NEED(sizeof(Float32)); *static_cast<Float32 *>(outData) = dbToScalar(gVolumeDB.load()); return 0;
+        case kAudioLevelControlPropertyScalarValue:
+            NEED(sizeof(Float32)); *static_cast<Float32 *>(outData) = EnhancedAudio::dbToScalar(gVolumeDB.load()); return 0;
         case kAudioLevelControlPropertyDecibelValue: NEED(sizeof(Float32)); *static_cast<Float32 *>(outData) = gVolumeDB.load(); return 0;
         case kAudioLevelControlPropertyDecibelRange: {
             NEED(sizeof(AudioValueRange));
             auto r = static_cast<AudioValueRange *>(outData); r->mMinimum = kVolumeMinDB; r->mMaximum = kVolumeMaxDB; return 0;
         }
+        // In/out conversions: the value in outData is converted in place; NaN and infinities are refused.
         case kAudioLevelControlPropertyConvertScalarToDecibels: {
-            NEED(sizeof(Float32)); auto v = static_cast<Float32 *>(outData); *v = scalarToDB(*v); return 0;
+            if (inDataSize < sizeof(Float32)) return kAudioHardwareBadPropertySizeError;
+            auto v = static_cast<Float32 *>(outData);
+            if (!EnhancedAudio::finiteValue(*v)) return kAudioHardwareIllegalOperationError;
+            *v = EnhancedAudio::scalarToDb(*v); *outDataSize = sizeof(Float32); return 0;
         }
         case kAudioLevelControlPropertyConvertDecibelsToScalar: {
-            NEED(sizeof(Float32)); auto v = static_cast<Float32 *>(outData);
-            Float32 db = *v < kVolumeMinDB ? kVolumeMinDB : *v > kVolumeMaxDB ? kVolumeMaxDB : *v;
-            *v = dbToScalar(db); return 0;
+            if (inDataSize < sizeof(Float32)) return kAudioHardwareBadPropertySizeError;
+            auto v = static_cast<Float32 *>(outData);
+            if (!EnhancedAudio::finiteValue(*v)) return kAudioHardwareIllegalOperationError;
+            *v = EnhancedAudio::dbToScalar(*v); *outDataSize = sizeof(Float32); return 0;
         }
         }
     }
@@ -865,28 +888,38 @@ static OSStatus SetPropertyData(AudioServerPlugInDriverRef inDriver, AudioObject
         UInt32 item=0; memcpy(&item,inData,sizeof(item));
         return item == kInternalMicSource ? kAudioHardwareNoError : kAudioHardwareIllegalOperationError;
     }
+    // Volume and mute: validated, applied (applyInputGain) and stored under gControlMutex;
+    // the change notification is sent after the lock is released.
     if (obj == kObjectID_Mute_Input_Master && a->mSelector == kAudioBooleanControlPropertyValue) {
-        if (inDataSize != sizeof(UInt32) || !inData) return kAudioHardwareBadPropertySizeError;
-        bool value=*static_cast<const UInt32*>(inData)!=0;
-        if (gMuted.exchange(value)!=value && gHost) {
-            AudioObjectPropertyAddress changed={kAudioBooleanControlPropertyValue,kAudioObjectPropertyScopeGlobal,kElementMain};
-            gHost->PropertiesChanged(gHost,kObjectID_Mute_Input_Master,1,&changed);
+        if (inDataSize != sizeof(UInt32)) return kAudioHardwareBadPropertySizeError;
+        UInt32 raw = 0; memcpy(&raw, inData, sizeof(raw));
+        const bool value = raw != 0;
+        pthread_mutex_lock(&gControlMutex);
+        const bool changed = gMuted.load() != value;
+        if (changed) { gMuted.store(value); applyInputGain(); storeMute(value); }
+        pthread_mutex_unlock(&gControlMutex);
+        if (changed && gHost) {
+            AudioObjectPropertyAddress addr={kAudioBooleanControlPropertyValue,kAudioObjectPropertyScopeGlobal,kElementMain};
+            gHost->PropertiesChanged(gHost,kObjectID_Mute_Input_Master,1,&addr);
         }
         return kAudioHardwareNoError;
     }
     if (obj == kObjectID_Volume_Input_Master &&
         (a->mSelector == kAudioLevelControlPropertyScalarValue || a->mSelector == kAudioLevelControlPropertyDecibelValue)) {
         if (inDataSize != sizeof(Float32)) return kAudioHardwareBadPropertySizeError;
-        Float32 v = *static_cast<const Float32 *>(inData);
-        Float32 db = a->mSelector == kAudioLevelControlPropertyScalarValue ? scalarToDB(v) : v;
-        if (db < kVolumeMinDB) db = kVolumeMinDB;
-        if (db > kVolumeMaxDB) db = kVolumeMaxDB;
-        if (db != gVolumeDB.load()) {
-            gVolumeDB.store(db); gGain.store(dbToGain(db));
-            AudioObjectPropertyAddress changed[2] = {
+        Float32 v = 0; memcpy(&v, inData, sizeof(v));
+        if (!EnhancedAudio::finiteValue(v)) return kAudioHardwareIllegalOperationError;   // NaN gain would reach the IO path
+        const Float32 db = a->mSelector == kAudioLevelControlPropertyScalarValue ? EnhancedAudio::scalarToDb(v)
+                                                                                : EnhancedAudio::clampDb(v);
+        pthread_mutex_lock(&gControlMutex);
+        const bool changed = db != gVolumeDB.load();
+        if (changed) { gVolumeDB.store(db); applyInputGain(); storeVolume(db); }
+        pthread_mutex_unlock(&gControlMutex);
+        if (changed && gHost) {
+            AudioObjectPropertyAddress addr[2] = {
                 { kAudioLevelControlPropertyScalarValue, kAudioObjectPropertyScopeGlobal, kElementMain },
                 { kAudioLevelControlPropertyDecibelValue, kAudioObjectPropertyScopeGlobal, kElementMain } };
-            if (gHost) gHost->PropertiesChanged(gHost, kObjectID_Volume_Input_Master, 2, changed);
+            gHost->PropertiesChanged(gHost, kObjectID_Volume_Input_Master, 2, addr);
         }
         return kAudioHardwareNoError;
     }
@@ -910,7 +943,7 @@ static OSStatus SetPropertyData(AudioServerPlugInDriverRef inDriver, AudioObject
 static OSStatus StartIO(AudioServerPlugInDriverRef inDriver, AudioObjectID inDevice, UInt32) {
     if (inDriver != gDriverRef || inDevice != kObjectID_Device || !published()) return kAudioHardwareBadObjectError;
     OSStatus r = kAudioHardwareNoError;
-    pthread_mutex_lock(&gStateMutex);
+    pthread_mutex_lock(&gIOMutex);
     if (gIORunning == 0) {
         CFPropertyListRef pref = CFPreferencesCopyAppValue(CFSTR("ChannelMode"), CFSTR("com.labrouss.TGLDmic"));
         if (pref) {
@@ -925,7 +958,9 @@ static OSStatus StartIO(AudioServerPlugInDriverRef inDriver, AudioObjectID inDev
             kern_return_t kr = IOConnectCallScalarMethod(gConn, kTGLDmicMethodStart, nullptr, 0, nullptr, nullptr);
             if (kr != KERN_SUCCESS) { LOG("TGLDmic: kernel start failed 0x%x", kr); r = kAudioHardwareNotRunningError; }
             else {
-                gLastHost = 0; gGeneration = 0;
+                // New IO session: new anchor and seed from the first report, empty fit, fresh rate
+                // statistics. Nothing from an earlier start/stop cycle is reused.
+                gClock.configure(gRingFrames, gFrameBytes, gTicksPerFrame);
                 if (!updatePosition()) {
                     IOConnectCallScalarMethod(gConn, kTGLDmicMethodStop, nullptr, 0, nullptr, nullptr);
                     LOG("TGLDmic: no DMA position"); r = kAudioHardwareNotRunningError;
@@ -935,45 +970,52 @@ static OSStatus StartIO(AudioServerPlugInDriverRef inDriver, AudioObjectID inDev
     }
     if (r == kAudioHardwareNoError) gIORunning++;
     else if (!gIORunning) closeKernel();
-    pthread_mutex_unlock(&gStateMutex);
-    if (r == kAudioHardwareNoError) LOG("TGLDmic: IO started (%llu clients, channelMode %d)", gIORunning, gChannelMode);
+    gDeviceRunning.store(gIORunning > 0);
+    const UInt64 clients = gIORunning;
+    const UInt64 seed = gClock.seed();
+    pthread_mutex_unlock(&gIOMutex);
+    if (r == kAudioHardwareNoError)
+        LOG("TGLDmic: IO started (%llu clients, channelMode %d, time stamp seed %llu, period %u frames)", clients,
+            gChannelMode, seed, EnhancedAudio::zeroTimeStampPeriod(gRingFrames));
     return r;
 }
 
 static OSStatus StopIO(AudioServerPlugInDriverRef inDriver, AudioObjectID inDevice, UInt32) {
     if (inDriver != gDriverRef || inDevice != kObjectID_Device) return kAudioHardwareBadObjectError;
-    pthread_mutex_lock(&gStateMutex);
+    pthread_mutex_lock(&gIOMutex);
+    bool stopped = false, measured = false, flagged = false;
+    int32_t ppm = 0, maxPpm = 0;
     if (gIORunning > 0 && --gIORunning == 0 && gConn != IO_OBJECT_NULL) {
         IOConnectCallScalarMethod(gConn, kTGLDmicMethodStop, nullptr, 0, nullptr, nullptr);
         closeKernel();
-        LOG("TGLDmic: IO stopped");
+        stopped = true;
+        measured = gClock.rateMeasured(); flagged = gClock.rateOutOfTolerance();
+        ppm = gClock.rateDeviationPpm(); maxPpm = gClock.maxRateDeviationPpm();
     }
-    pthread_mutex_unlock(&gStateMutex);
+    gDeviceRunning.store(gIORunning > 0);
+    pthread_mutex_unlock(&gIOMutex);
+    // The DMA rate check of the session that just ended, logged here, never on the IO thread.
+    if (stopped && flagged)
+        LOG("TGLDmic: IO stopped; DMA clock outside tolerance: %d ppm from nominal (max |%d| ppm, tolerance "
+            "+/-%d ppm); time stamps followed the DMA", ppm, maxPpm, EnhancedAudio::kRateTolerancePpm);
+    else if (stopped && measured)
+        LOG("TGLDmic: IO stopped; DMA clock %d ppm from nominal (max |%d| ppm)", ppm, maxPpm);
+    else if (stopped)
+        LOG("TGLDmic: IO stopped");
     return kAudioHardwareNoError;
 }
 
+// Called on the IO thread. Never waits: the IO mutex is only try-locked (StartIO/StopIO hold it
+// briefly). The stamp comes from the DMA position (gClock), refreshed by this call.
 static OSStatus GetZeroTimeStamp(AudioServerPlugInDriverRef inDriver, AudioObjectID inDevice, UInt32,
                                  Float64 *outSampleTime, UInt64 *outHostTime, UInt64 *outSeed) {
     if (inDriver != gDriverRef || inDevice != kObjectID_Device) return kAudioHardwareBadObjectError;
-    if (pthread_mutex_trylock(&gStateMutex)!=0) return kAudioHardwareNotRunningError;
-    if (!gIORunning || gConn == IO_OBJECT_NULL || !updatePosition()) { pthread_mutex_unlock(&gStateMutex); return kAudioHardwareNotRunningError; }
-    UInt64 period = kZeroTimeStampPeriod;
-    UInt64 zeroSample = (gTotalFrames / period) * period;
-    if (zeroSample != gZeroSample) {
-        UInt64 h = 0;
-        if (!fitHostForSample((Float64)zeroSample, &h)) {
-            UInt64 back = (UInt64)((Float64)(gTotalFrames - zeroSample) * gTicksPerFrame);
-            h = gLastHost > back ? gLastHost - back : 0;
-        }
-        if (gZeroSample != UINT64_MAX && zeroSample > gZeroSample && h <= gZeroHost)   // keep host time monotonic
-            h = gZeroHost + (UInt64)((Float64)(zeroSample - gZeroSample) * gTicksPerFrame);
-        gZeroSample = zeroSample; gZeroHost = h;
-    }
-    *outSampleTime = (Float64)gZeroSample;
-    *outHostTime = gZeroHost;
-    *outSeed = gTimeStampSeed;
-    pthread_mutex_unlock(&gStateMutex);
-    return kAudioHardwareNoError;
+    if (!outSampleTime || !outHostTime || !outSeed) return kAudioHardwareIllegalOperationError;
+    if (pthread_mutex_trylock(&gIOMutex) != 0) return kAudioHardwareNotRunningError;
+    const bool ok = gIORunning && gConn != IO_OBJECT_NULL && updatePosition() &&
+                    gClock.zeroTimeStamp(outSampleTime, outHostTime, outSeed);
+    pthread_mutex_unlock(&gIOMutex);
+    return ok ? kAudioHardwareNoError : kAudioHardwareNotRunningError;
 }
 
 static OSStatus WillDoIOOperation(AudioServerPlugInDriverRef inDriver, AudioObjectID inDevice, UInt32, UInt32 op,
@@ -996,22 +1038,25 @@ static OSStatus DoIOOperation(AudioServerPlugInDriverRef inDriver, AudioObjectID
     if (op != kAudioServerPlugInIOOperationReadInput || inStream != kObjectID_Stream_Input || !mainBuffer) return kAudioHardwareNoError;
     auto out = static_cast<SInt32 *>(mainBuffer);           // physical format: S32, kChannels interleaved
     memset(out,0,(size_t)frames*kChannels*sizeof(SInt32));
-    if (!cycle || gMuted.load() || pthread_mutex_trylock(&gStateMutex)!=0) return kAudioHardwareNoError;
+    // Volume and mute: one lock-free atomic load of the effective gain; 0 (muted) leaves the
+    // zeroed buffer without touching the ring or the kernel.
+    const double g = gHalGain.load(std::memory_order_acquire);
+    if (!cycle || !(g > 0) || pthread_mutex_trylock(&gIOMutex)!=0) return kAudioHardwareNoError;
     const int32_t *ring = gRing;
-    if (!ring || !gIORunning || !updatePosition()) { pthread_mutex_unlock(&gStateMutex); return kAudioHardwareNoError; }
+    if (!ring || !gIORunning || !updatePosition()) { pthread_mutex_unlock(&gIOMutex); return kAudioHardwareNoError; }
     Float64 st = cycle->mInputTime.mSampleTime;
-    if (!(st>=0 && st < 9007199254740992.0)) { pthread_mutex_unlock(&gStateMutex); return kAudioHardwareNoError; }
+    if (!(st>=0 && st < 9007199254740992.0)) { pthread_mutex_unlock(&gIOMutex); return kAudioHardwareNoError; }
     UInt64 t = (UInt64)st;
-    if (!EnhancedAudio::readableWindow(t,frames,gTotalFrames,gRingFrames,kSafetyOffset) || gRingSize < (uint64_t)gRingFrames * gFrameBytes) {
-        pthread_mutex_unlock(&gStateMutex);
+    if (!EnhancedAudio::readableWindow(t,frames,gClock.totalFrames(),gRingFrames,kSafetyOffset) ||
+        gRingSize < (uint64_t)gRingFrames * gFrameBytes) {
+        pthread_mutex_unlock(&gIOMutex);
         return kAudioHardwareNoError;
     }
-    const double g = gGain.load();
     for (UInt32 i = 0; i < frames; i++) {
         const int32_t *f = ring + ((t + i) % gRingFrames) * gSourceChannels;
         EnhancedAudio::stereoS32(f, gSourceChannels, gChannelMode, g, out + kChannels * i);
     }
-    pthread_mutex_unlock(&gStateMutex);
+    pthread_mutex_unlock(&gIOMutex);
     return kAudioHardwareNoError;
 }
 
