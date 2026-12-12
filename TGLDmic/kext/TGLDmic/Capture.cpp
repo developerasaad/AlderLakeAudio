@@ -683,19 +683,36 @@ bool TGLDmic::startService(const DmicServiceScript &s, bool dspOwned) {
     if (!s.available() || !dspOwned || !dspAlive() || !memoryDecoded() || !inD0() ||
         !hda || !bar0 || !ppOffset || captureQuarantined || loaderQuarantined) return false;
     uint32_t idx = UINT32_MAX;
-    for (uint32_t n=numIn; n>0; --n) {
-        uint32_t candidate=n-1;
-        if (VS_DPIB_BASE+VS_DPIB_STRIDE*candidate+4>bar0->getLength()) continue;
-        if (!Enhanced::idleStream(r32(sdOffset(candidate)),r32(ppOffset+HDA::PP_PPCTL),everRunning,candidate)) continue;
-        bool tagUsed=false;
-        for (uint32_t j=0;j<numIn;++j)
-            if (j!=candidate && ((r32(sdOffset(j))>>HDA::SD_CTL_TAG_SHIFT)&15u)==n) tagUsed=true;
-        if (!tagUsed) { idx=candidate; capStreamTag=n; break; }
+    if (msiService) {
+        // MSI (task 10.2, audit K5/K8): only SD[ISS-1] with tag ISS, computed
+        // from GCAP; idle, tag unused by any other input, PPCTL.GPROCEN = 1.
+        // Never a lower descriptor: if it is not free, refuse with the reason.
+        if (guardRejects) { capFail("MSI: access guard refused a write earlier",guardRejects); return false; }
+        const HdaAccess::Selection sel=msiSelect(false);
+        if (!sel.ok()) {
+            char what[80];
+            snprintf(what,sizeof(what),"MSI capture SD[ISS-1] refused: %s",HdaAccess::refusalText(sel.why));
+            capFail(what,HdaAccess::captureIndex(gcapRaw)); return false;
+        }
+        if (VS_DPIB_BASE+VS_DPIB_STRIDE*sel.index+4>bar0->getLength()) { capFail("MSI capture DPIB outside BAR0",sel.index); return false; }
+        idx=sel.index; capStreamTag=sel.tag;
+    } else {
+        // Acer: unchanged scan from the highest input down.
+        for (uint32_t n=numIn; n>0; --n) {
+            uint32_t candidate=n-1;
+            if (VS_DPIB_BASE+VS_DPIB_STRIDE*candidate+4>bar0->getLength()) continue;
+            if (!Enhanced::idleStream(r32(sdOffset(candidate)),r32(ppOffset+HDA::PP_PPCTL),everRunning,candidate)) continue;
+            bool tagUsed=false;
+            for (uint32_t j=0;j<numIn;++j)
+                if (j!=candidate && ((r32(sdOffset(j))>>HDA::SD_CTL_TAG_SHIFT)&15u)==n) tagUsed=true;
+            if (!tagUsed) { idx=candidate; capStreamTag=n; break; }
+        }
     }
     if (idx==UINT32_MAX) { capFail("no idle capture descriptor",0); return false; }
     if (!ensureCaptureBuffers()) { capFail("capture DMA alloc",0); return false; }
     const uint32_t sd=sdOffset(idx);
-    if (!memoryDecoded() || !inD0() || !Enhanced::idleStream(r32(sd),r32(ppOffset+HDA::PP_PPCTL),everRunning,idx)) {
+    if (!memoryDecoded() || !inD0() || !Enhanced::idleStream(r32(sd),r32(ppOffset+HDA::PP_PPCTL),everRunning,idx) ||
+        (msiService && msiSelect(false).index!=idx)) {
         capFail("capture descriptor changed",idx); return false;
     }
     capInIndex=idx; captureState=0;
