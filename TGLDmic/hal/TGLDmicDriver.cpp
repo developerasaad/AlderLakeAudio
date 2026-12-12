@@ -46,6 +46,7 @@
 #include "EnhancedAudio.hpp"
 #include "DmaClock.hpp"
 #include "VersionGuard.hpp"
+#include "../kext/TGLDmic/LogLimit.hpp"
 
 // Build stamp (task 9.4, Requirements 8.10, 13.1): the kTGLDmicInterfaceVersion this binary was
 // compiled with, as a plain string, so scripts/build-hal.sh and the installer can read it from the
@@ -93,8 +94,9 @@ static os_log_t gLog = OS_LOG_DEFAULT;                    // replaced in Initial
 
 // Log rate limit (task 9.3, Requirement 12.4): a line that can repeat goes through LOG_LIMITED
 // with its own key and is written at most once per EnhancedAudio::kLogIntervalNs (60 s). One-time
-// lines (Initialize, a publication, a terminal refusal) and per-session lines that carry the
-// session's values (IO started with its seed, the StopIO DMA-rate report) are not limited.
+// lines (Initialize, a terminal refusal: once per service) are not limited. Per-event lines that
+// carry their values (a publication, IO started with its seed, the StopIO DMA-rate report) go
+// through LOG_TEXT below: limited by their text (task 13.2).
 // gLogMutex is a leaf lock; it may be taken under gPublishMutex or gIOMutex. Never used on the
 // IO thread.
 enum LogKey : unsigned {
@@ -113,6 +115,19 @@ static bool logAllowed(unsigned key) {
     return ok;
 }
 #define LOG_LIMITED(key, ...) do { if (logAllowed(key)) LOG(__VA_ARGS__); } while (0)
+// Task 13.2 (Requirement 12.4): the per-event lines (a publication, IO started, IO stopped with
+// its DMA-rate report) carry their values, so they are limited by their text (LogLimit.hpp,
+// shared with the kext): an identical line at most once per 60 s, a line with new values at
+// once. Formatted on the calling thread (property or publication threads, never the IO thread).
+static LogLimit::Table<32> gTextLimiter;   // under gLogMutex
+static bool textAllowed(const char *text) {
+    pthread_mutex_lock(&gLogMutex);
+    const bool ok = gTextLimiter.checkText(text, clock_gettime_nsec_np(CLOCK_MONOTONIC)).emit;
+    pthread_mutex_unlock(&gLogMutex);
+    return ok;
+}
+#define LOG_TEXT(...) do { char lt_[320]; snprintf(lt_, sizeof(lt_), __VA_ARGS__); \
+                           if (textAllowed(lt_)) LOG("%{public}s", lt_); } while (0)
 
 // ------------------------------------------------------------------------------------------------
 // Publication state (task 9.1). Written only by applyPublication under gPublishMutex; gFormat and
@@ -420,7 +435,7 @@ static EnhancedAudio::Publish applyDecision(EnhancedAudio::PublishDecision d, co
         gFormat = EnhancedAudio::deviceFormat(info, count);
         gProfile = info[kTGLDmicInfoProfile];
         gPublished.store(true, std::memory_order_release);
-        LOG("TGLDmic: publishing input device \"%{public}s\" UID %{public}s: profile %llu, %u ch, %u Hz, "
+        LOG_TEXT("TGLDmic: publishing input device \"%s\" UID %s: profile %llu, %u ch, %u Hz, "
             "S%u_LE %u-byte frames (ring %u ch, %u-byte frames), service 0x%llx", kDevice_Name,
             EnhancedAudio::deviceUID(gProfile), gProfile, gFormat.channels, gFormat.rate,
             gFormat.bitsPerChannel, gFormat.bytesPerFrame, gFormat.sourceChannels, gFormat.sourceFrameBytes, service);
@@ -504,7 +519,14 @@ static void startPublication() {
     if (gNotifyPort && IOServiceAddMatchingNotification(gNotifyPort, kIOFirstMatchNotification,
             IOServiceMatching(kTGLDmicServiceClass), serviceMatched, nullptr, &gMatchIter) == KERN_SUCCESS) {
         dispatch_sync_f(q, &seen, initialDrain);
+        // The port, its queue and gMatchIter stay for the life of coreaudiod: the plug-in interface has
+        // no unload entry point (Release reaching 0 is followed by no Initialize), and process exit
+        // releases them.
     } else {
+        // Task 13.2 (Req 12.5): a failed registration keeps nothing it created.
+        if (gMatchIter != IO_OBJECT_NULL) { IOObjectRelease(gMatchIter); gMatchIter = IO_OBJECT_NULL; }
+        if (gNotifyPort) { IONotificationPortDestroy(gNotifyPort); gNotifyPort = nullptr; }
+        if (q) dispatch_release(q);
         LOG("TGLDmic: service notification unavailable; probing once");
         if (io_service_t svc = IOServiceGetMatchingService(MACH_PORT_NULL, IOServiceMatching(kTGLDmicServiceClass))) {
             seen = 1; probeService(svc); IOObjectRelease(svc);
@@ -1108,8 +1130,8 @@ static OSStatus StartIO(AudioServerPlugInDriverRef inDriver, AudioObjectID inDev
     const UInt64 seed = gClock.seed();
     pthread_mutex_unlock(&gIOMutex);
     if (r == kAudioHardwareNoError)
-        LOG("TGLDmic: IO started (%llu clients, channelMode %d, time stamp seed %llu, period %u frames)", clients,
-            gChannelMode, seed, EnhancedAudio::zeroTimeStampPeriod(gRingFrames));
+        LOG_TEXT("TGLDmic: IO started (%llu clients, channelMode %d, time stamp seed %llu, period %u frames)", clients,
+                 gChannelMode, seed, EnhancedAudio::zeroTimeStampPeriod(gRingFrames));
     return r;
 }
 
@@ -1129,10 +1151,10 @@ static OSStatus StopIO(AudioServerPlugInDriverRef inDriver, AudioObjectID inDevi
     pthread_mutex_unlock(&gIOMutex);
     // The DMA rate check of the session that just ended, logged here, never on the IO thread.
     if (stopped && flagged)
-        LOG("TGLDmic: IO stopped; DMA clock outside tolerance: %d ppm from nominal (max |%d| ppm, tolerance "
-            "+/-%d ppm); time stamps followed the DMA", ppm, maxPpm, EnhancedAudio::kRateTolerancePpm);
+        LOG_TEXT("TGLDmic: IO stopped; DMA clock outside tolerance: %d ppm from nominal (max |%d| ppm, tolerance "
+                 "+/-%d ppm); time stamps followed the DMA", ppm, maxPpm, EnhancedAudio::kRateTolerancePpm);
     else if (stopped && measured)
-        LOG("TGLDmic: IO stopped; DMA clock %d ppm from nominal (max |%d| ppm)", ppm, maxPpm);
+        LOG_TEXT("TGLDmic: IO stopped; DMA clock %d ppm from nominal (max |%d| ppm)", ppm, maxPpm);
     else if (stopped)
         LOG_LIMITED(kLogIoStopped, "TGLDmic: IO stopped");
     return kAudioHardwareNoError;

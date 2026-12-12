@@ -142,10 +142,12 @@ bool TGLDmic::prepareCaptureStream(uint32_t idx, uint32_t tag) {
     return true;
 }
 
-// The ring lives as long as the driver: the HAL maps it (ringMemory) and keeps
-// that mapping across sessions. The page table and the BDL are per session:
-// released when a session ends or a start fails (task 10.4) and allocated
-// again by the next start. A failed allocation keeps nothing but the ring.
+// The ring lives while a user client is open: the HAL maps it (ringMemory)
+// before each kernel start and unmaps it after the kernel stop, then closes its
+// client; the last close releases it (task 13.2, clientClosed). The page table
+// and the BDL are per session: released when a session ends or a start fails
+// (task 10.4) and allocated again by the next start. A failed allocation keeps
+// nothing but the ring.
 bool TGLDmic::ensureCaptureBuffers() {
     if ((ringBuf.mem || ringBuf.alloc(pci, RING_BYTES)) && (ptBuf.mem || ptBuf.alloc(pci, 4096)) &&
         (capBdl.mem || capBdl.alloc(pci, 4096))) return true;
@@ -475,6 +477,40 @@ IOReturn TGLDmic::gatedEnsureBuffers(OSObject *o, void *, void *, void *, void *
     auto self = OSDynamicCast(TGLDmic, o);
     return (self && self->ensureCaptureBuffers()) ? kIOReturnSuccess : kIOReturnNoMemory;
 }
+
+// ---- User-client accounting (task 13.2, Requirements 8.11, 12.5) ----------
+uint32_t TGLDmic::dmaBuffersHeld() const {
+    const DmaBuffer *all[] = { &ringBuf, &ptBuf, &capBdl, &clBuf, &bdlBuf };
+    uint32_t n = 0;
+    for (const DmaBuffer *b : all) n += b->mem ? 1u : 0u;
+    return n;
+}
+
+IOReturn TGLDmic::gatedClientOpened(OSObject *o, void *, void *, void *, void *) {
+    auto self = OSDynamicCast(TGLDmic, o);
+    if (!self) return kIOReturnBadArgument;
+    self->openClients++;
+    return kIOReturnSuccess;
+}
+
+// The last close with nothing started releases the ring and the session
+// buffers (Lifecycle::releaseBuffersOnClose). A quarantined DMA keeps its
+// memory until reboot, as in gatedShutdown.
+IOReturn TGLDmic::gatedClientClosed(OSObject *o, void *, void *, void *, void *) {
+    auto self = OSDynamicCast(TGLDmic, o);
+    if (!self) return kIOReturnBadArgument;
+    if (self->openClients) self->openClients--;
+    if (Lifecycle::releaseBuffersOnClose(self->openClients, self->startCount,
+                                         self->captureQuarantined || self->loaderQuarantined) &&
+        self->ringBuf.mem) {
+        self->releaseCaptureBuffers();
+        self->publish();
+    }
+    return kIOReturnSuccess;
+}
+
+void TGLDmic::clientOpened() { if (gate) gate->runAction(gatedClientOpened); }
+void TGLDmic::clientClosed() { if (gate) gate->runAction(gatedClientClosed); }
 
 IOReturn TGLDmic::clientStart() { return gate ? gate->runAction(gatedStart) : kIOReturnNotReady; }
 IOReturn TGLDmic::clientStop()  { return gate ? gate->runAction(gatedStop) : kIOReturnNotReady; }

@@ -30,16 +30,26 @@ bool TGLDmicUserClient::start(IOService *provider) {
     if (!owner || (owner->getPlatformFamily() == TGLDmic::kPlatformAlderLake &&
         ((!owner->adlService && !owner->msiService) || !trustedAudioClient)) || !super::start(provider)) { owner=nullptr; return false; }
     owner->retain();
+    owner->clientOpened();          // task 13.2: open-client count (buffer release on the last close)
+    counted = true;
     return true;
 }
 
-void TGLDmicUserClient::stop(IOService *provider) {
+// Task 13.2 (Requirements 8.11, 12.5): every client is stopped and counted out
+// exactly once, whichever of clientClose (close, process death) and stop
+// (provider termination) comes first. The last close releases the ring.
+void TGLDmicUserClient::leaveOwner() {
     if (started && owner) { owner->clientStop(); started = false; }
+    if (counted && owner) { owner->clientClosed(); counted = false; }
+}
+
+void TGLDmicUserClient::stop(IOService *provider) {
+    leaveOwner();
     super::stop(provider);
 }
 
 IOReturn TGLDmicUserClient::clientClose() {
-    if (started && owner) { owner->clientStop(); started = false; }
+    leaveOwner();
     OSSafeReleaseNULL(owner);
     if (!isInactive()) terminate();
     return kIOReturnSuccess;

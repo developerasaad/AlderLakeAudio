@@ -6,7 +6,7 @@ FRAMEWORKS = -framework CoreAudio -framework CoreFoundation -framework IOKit
 
 all: $(OUT) build/tgldmic-probe
 
-$(OUT): TGLDmicDriver.cpp EnhancedAudio.hpp Info.plist ../kext/TGLDmic/TGLDmicShared.h
+$(OUT): TGLDmicDriver.cpp EnhancedAudio.hpp DmaClock.hpp VersionGuard.hpp Info.plist ../kext/TGLDmic/TGLDmicShared.h ../kext/TGLDmic/LogLimit.hpp
 	rm -rf $(OUT) && mkdir -p $(OUT)/Contents/MacOS
 	clang++ $(CXXFLAGS) -bundle -o $(OUT)/Contents/MacOS/TGLDmic TGLDmicDriver.cpp $(FRAMEWORKS)
 	cp Info.plist $(OUT)/Contents/Info.plist

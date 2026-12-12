@@ -6,6 +6,7 @@
 #include "TGLDmicShared.h"
 #include <IOKit/IOLib.h>
 #include <libkern/version.h>
+#include <kern/clock.h>
 
 extern "C" const unsigned int kSofAdlRiSize;
 
@@ -322,14 +323,48 @@ IOService *TGLDmic::probe(IOService *provider, SInt32 *score) {
     return super::probe(provider, score);
 }
 
+// Task 13.2 (Requirement 12.4): one rate limit for every kext log line. A key
+// (the line's text, or a logKeyed key) is written to IOLog and the "Log" ring
+// at most once per 60 s; the next written line of that key says how many were
+// dropped. Rules and table: LogLimit.hpp (host-tested, tests/host_loglimit.cpp).
+static uint64_t uptimeNs() {
+    uint64_t ns = 0;
+    absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+    return ns;
+}
+
+void TGLDmic::emitLine(uint64_t key, char *buf, size_t cap) {
+    if (logLock) IOLockLock(logLock);
+    const LogLimit::Decision d = logLimit.check(key, uptimeNs());
+    if (!d.emit) {
+        logSuppressed++;
+    } else {
+        if (d.suppressed) {
+            const size_t n = strnlen(buf, cap);
+            if (n + 1 < cap) snprintf(buf + n, cap - n, " [%u repeats suppressed]", d.suppressed);
+        }
+        if (!logRing) logRing = OSArray::withCapacity(kLogLines);
+        if (logRing) {
+            if (logRing->getCount() >= kLogLines) logRing->removeObject(0);
+            if (auto s = OSString::withCString(buf)) { logRing->setObject(s); s->release(); }
+        }
+    }
+    if (logLock) IOLockUnlock(logLock);
+    if (d.emit) IOLog("TGLDmic: %s\n", buf);
+}
+
 void TGLDmic::logLine(const char *fmt, ...) {
-    char buf[200];
+    char buf[240];
     va_list ap; va_start(ap, fmt); vsnprintf(buf, sizeof(buf), fmt, ap); va_end(ap);
-    IOLog("TGLDmic: %s\n", buf);
-    if (!logRing) logRing = OSArray::withCapacity(kLogLines);
-    if (!logRing) return;
-    if (logRing->getCount() >= kLogLines) logRing->removeObject(0);
-    if (auto s = OSString::withCString(buf)) { logRing->setObject(s); s->release(); }
+    emitLine(LogLimit::hash(buf), buf, sizeof(buf));
+}
+
+// For a call site whose text changes on every call (the watchdog line carries
+// the uptime): limited by `key`, not by the text.
+void TGLDmic::logKeyed(const char *key, const char *fmt, ...) {
+    char buf[240];
+    va_list ap; va_start(ap, fmt); vsnprintf(buf, sizeof(buf), fmt, ap); va_end(ap);
+    emitLine(LogLimit::hash(key), buf, sizeof(buf));
 }
 
 bool TGLDmic::memoryDecoded() {
@@ -449,16 +484,30 @@ bool TGLDmic::tryInit() {
     gcapRaw = gcap;
     if (!(r32(HDA::LLCH) & HDA::CAP_NEXT_MASK)) { badReads++; return false; }   // capability list not readable yet
     numOut = (gcap >> 12) & 0xF; numIn = (gcap >> 8) & 0xF; numBidi = (gcap >> 3) & 0x1F;
-    LOG("GCAP 0x%04x: %u in, %u out, %u bidi; HDA %u.%u; GCTL 0x%08x STATESTS 0x%04x (after %u bad reads)",
-        gcap, numIn, numOut, numBidi, r8(HDA::VMAJ), r8(HDA::VMIN), r32(HDA::GCTL), r16(HDA::STATESTS), badReads);
-    if (numIn + numOut + numBidi > 30) return false;
+    // Task 13.2 (Req 12.4): tryInit runs from the 2 s / 10 s timer until it
+    // succeeds. Only the first attempt logs GCAP and the capability walk;
+    // retries log one line each (at most 3), an implausible stream count once,
+    // and a later success one summary line.
+    const bool firstAttempt = capRetries == 0 && !gcapRangeLogged;
+    if (numIn + numOut + numBidi > 30) {
+        if (!gcapRangeLogged) LOG("GCAP 0x%04x reports %u streams - not trusted, waiting", gcap, numIn + numOut + numBidi);
+        gcapRangeLogged = true;
+        return false;
+    }
+    if (firstAttempt)
+        LOG("GCAP 0x%04x: %u in, %u out, %u bidi; HDA %u.%u; GCTL 0x%08x STATESTS 0x%04x (after %u bad reads)",
+            gcap, numIn, numOut, numBidi, r8(HDA::VMAJ), r8(HDA::VMIN), r32(HDA::GCTL), r16(HDA::STATESTS), badReads);
     ppOffset = mlOffset = spbOffset = drsmOffset = 0;
-    walkCapabilities();
+    walkCapabilities(firstAttempt);
     if (!ppOffset) {                                  // controller went away mid-walk (D3/reset): try again
         if (++capRetries <= 3) LOG("capability list unreadable (LLCH 0x%08x) - retrying", memoryDecoded() ? r32(HDA::LLCH) : 0);
         mlOffset = spbOffset = drsmOffset = 0;
         return false;
     }
+    if (!firstAttempt)
+        LOG("GCAP 0x%04x: %u in, %u out, %u bidi; capabilities PP 0x%04x ML 0x%04x SPB 0x%04x DRSM 0x%04x "
+            "(after %u retries, %u bad reads)", gcap, numIn, numOut, numBidi, ppOffset, mlOffset, spbOffset,
+            drsmOffset, capRetries, badReads);
     capInIndex = (numIn > 6) ? 6 : (numIn > 0 ? numIn - 1 : 0);
     int inArg = -1;
     const bool inOverride = PE_parse_boot_argn("tgldmicin", &inArg, sizeof(inArg));
@@ -486,6 +535,7 @@ bool TGLDmic::inD0() {
 }
 
 bool TGLDmic::start(IOService *provider) {
+    if (!logLock) logLock = IOLockAlloc();     // before the first logLine; freed in free()
     if (!super::start(provider)) return false;
     pci = OSDynamicCast(IOPCIDevice, provider);
     if (!pci) return false;
@@ -647,7 +697,7 @@ bool TGLDmic::start(IOService *provider) {
     return true;
 }
 
-void TGLDmic::walkCapabilities() {
+void TGLDmic::walkCapabilities(bool verbose) {
     uint32_t off = r32(HDA::LLCH) & HDA::CAP_NEXT_MASK;
     for (int n = 0; off && !(off & 3) && off + 12u <= bar0->getLength() && n < 10; n++) {
         uint32_t hdr = r32(off);
@@ -658,10 +708,10 @@ void TGLDmic::walkCapabilities() {
             case HDA::CAP_SPB:  spbOffset = off; break;
             case HDA::CAP_DRSM: drsmOffset = off; break;
         }
-        LOG("ext cap @0x%04x id %u hdr 0x%08x", off, id, hdr);
+        if (verbose) LOG("ext cap @0x%04x id %u hdr 0x%08x", off, id, hdr);
         off = hdr & HDA::CAP_NEXT_MASK;
     }
-    if (ppOffset)
+    if (ppOffset && verbose)
         LOG("PP: PPCH 0x%08x PPCTL 0x%08x PPSTS 0x%08x", r32(ppOffset + HDA::PP_PPCH),
             r32(ppOffset + HDA::PP_PPCTL), r32(ppOffset + HDA::PP_PPSTS));
 }
@@ -757,7 +807,15 @@ void TGLDmic::publish() {
     }
     setProperty("PlatformFamily", platformName());
     setProperty("PciVendorDeviceId", pciId, 32);
-    if (logRing) { if (auto copy = OSArray::withArray(logRing)) { setProperty("Log", copy); copy->release(); } }
+    if (logLock) IOLockLock(logLock);
+    OSArray *logCopy = logRing ? OSArray::withArray(logRing) : nullptr;
+    const uint32_t suppressed = logSuppressed;
+    if (logLock) IOLockUnlock(logLock);
+    if (logCopy) { setProperty("Log", logCopy); logCopy->release(); }
+    setProperty("LogSuppressed", suppressed, 32);
+    // Task 13.2 (Req 8.11, 12.5): what is still held, for the 50-cycle leak check.
+    setProperty("UserClients", openClients, 32);
+    setProperty("DmaBuffersHeld", dmaBuffersHeld(), 32);
     if (ready && ppOffset && hda && memoryDecoded() && inD0()) setProperty("PPCTL", r32(ppOffset + HDA::PP_PPCTL), 32);
     if (ready && dsp && memoryDecoded() && inD0()) setProperty("ADSPCS", d32(DSP::ADSPCS), 32);
     setProperty("AccessGuardRejects", guardRejects, 32);
@@ -780,9 +838,12 @@ void TGLDmic::watchdog() {
     uint16_t pm = pci->findPCICapability(kIOPCIPowerManagementCapability, &pmCap) ? (pci->configRead16(pmCap + 4) & 3) : 0;
     uint32_t gctl = 0, cs = 0;
     if (pm == 0 && memoryDecoded()) { gctl = r32(HDA::GCTL); if (dsp) cs = d32(DSP::ADSPCS); }
+    // Task 13.2 (Req 12.4): logged on a change only, and at most once per 60 s
+    // under one key, because AppleHDA's idle D0/D3 flips can change the state
+    // on every 10 s sample. The registry keeps the current values (publish).
     if (pm != wdPm || gctl != wdGctl || cs != wdAdspcs)
-        LOG("wd: t=%us D%u GCTL 0x%08x ADSPCS 0x%08x streaming %d clients %u", 180 + wdTicks * 10, pm, gctl, cs,
-            streaming, startCount);
+        logKeyed("wd", "wd: t=%us D%u GCTL 0x%08x ADSPCS 0x%08x streaming %d clients %u", 180 + wdTicks * 10, pm,
+                 gctl, cs, streaming, startCount);
     wdPm = pm; wdGctl = gctl; wdAdspcs = cs;
 }
 
@@ -839,15 +900,22 @@ void TGLDmic::stop(IOService *provider) {
         super::stop(provider);
         return;
     }
-    if (gate) gate->runAction(gatedShutdown); else gatedShutdown(this, nullptr, nullptr, nullptr, nullptr);
-    if (pmJoined) { PMstop(); pmJoined = false; }
-    OSSafeReleaseNULL(pmParent);
-    if (gate) { if (workLoop) workLoop->removeEventSource(gate); OSSafeReleaseNULL(gate); }
+    // Task 13.2 (Req 12.5): the timer goes first. removeEventSource closes the
+    // work-loop gate, so a timerFired already running finishes before the
+    // shutdown below, and none runs after it (the base removed the timer last,
+    // so a tick between the shutdown and the removal could boot the DSP again,
+    // or re-join the power tree after PMstop and leak the pmParent retain).
     if (timer) {
         timer->cancelTimeout();
+        timer->disable();
         if (workLoop) workLoop->removeEventSource(timer);
         OSSafeReleaseNULL(timer);
     }
+    if (gate) gate->runAction(gatedShutdown); else gatedShutdown(this, nullptr, nullptr, nullptr, nullptr);
+    if (pmJoined) { PMstop(); pmJoined = false; }
+    pmSearchTicks = 1000;                        // no later joinPowerParent
+    OSSafeReleaseNULL(pmParent);
+    if (gate) { if (workLoop) workLoop->removeEventSource(gate); OSSafeReleaseNULL(gate); }
     OSSafeReleaseNULL(workLoop);
     OSSafeReleaseNULL(bar4);
     OSSafeReleaseNULL(bar0);
@@ -859,5 +927,6 @@ void TGLDmic::free() {
     OSSafeReleaseNULL(capSnap);
     OSSafeReleaseNULL(logRing);
     OSSafeReleaseNULL(pci);
+    if (logLock) { IOLockFree(logLock); logLock = nullptr; }
     super::free();
 }

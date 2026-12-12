@@ -19,7 +19,9 @@ jobs:
       - name: Source contract checks
         run: python3 -m unittest discover -s tests -v
       - name: Compile and run host checks
-        run: c++ -std=c++17 -Wall -Wextra -Werror -Ikext/TGLDmic tests/host_checks.cpp -o /tmp/host_checks && /tmp/host_checks
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror -Ikext/TGLDmic tests/host_checks.cpp -o /tmp/host_checks && /tmp/host_checks
+          c++ -std=c++17 -Wall -Wextra -Werror -Ikext/TGLDmic tests/host_loglimit.cpp -o /tmp/host_loglimit && /tmp/host_loglimit
       - name: Test HAL PCM conversion
         run: c++ -std=c++17 -Wall -Wextra -Werror tests/host_audio.cpp -o /tmp/host_audio && /tmp/host_audio
       - name: Verify official ADL firmware candidate
@@ -45,6 +47,8 @@ jobs:
         run: |
           clang++ -arch x86_64 -std=c++17 -Wall -Wextra -Wno-unused-parameter tests/hal_source_contract.cpp -framework CoreAudio -framework CoreFoundation -framework IOKit -o /tmp/hal_source_contract
           /tmp/hal_source_contract
+          clang++ -arch x86_64 -std=c++17 -Wall -Wextra -Wno-unused-parameter -Ikext/TGLDmic tests/hal_io_cycles.cpp -framework CoreAudio -framework CoreFoundation -framework IOKit -o /tmp/hal_io_cycles
+          /tmp/hal_io_cycles
           clang -arch x86_64 -Wall -Wextra tools/inspect-rc3-source.c -framework CoreAudio -framework CoreFoundation -o /tmp/inspect-rc3-source
           bash -n tools/install-rc3-hal.sh tools/rollback-rc3-hal.sh tools/validate-rc3-siri.sh
       - name: Package final Acer release

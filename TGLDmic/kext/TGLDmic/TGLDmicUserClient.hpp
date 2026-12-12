@@ -21,7 +21,9 @@ private:
     TGLDmic *owner {nullptr};
     task_t task {nullptr};
     bool started {false};
+    bool counted {false};           // counted in owner->openClients (task 13.2)
     bool trustedAudioClient {false};
+    void leaveOwner();              // stop if started, then count out; once per client
 
     static IOReturn sGetInfo(OSObject *target, void *ref, IOExternalMethodArguments *args);
     static IOReturn sStart(OSObject *target, void *ref, IOExternalMethodArguments *args);
