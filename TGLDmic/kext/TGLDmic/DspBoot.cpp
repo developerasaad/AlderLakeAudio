@@ -11,6 +11,7 @@
 #include "MsiDmicProfile.hpp"
 #include "Sha256.hpp"
 #include "Lifecycle.hpp"
+#include "InterfaceInfo.hpp"
 #include <IOKit/IOLib.h>
 
 extern "C" const unsigned char kSofTglRi[];
@@ -273,11 +274,12 @@ void TGLDmic::corePowerDown() {
 bool TGLDmic::verifyFirmwareIntegrity(const unsigned char *fw, size_t size,
                                       size_t pinnedSize, const char *pinnedSha256,
                                       const char *profile) {
-    if (!fw || !pinnedSha256) { fail("firmware integrity: no image/pin", 0); return false; }
+    if (!fw || !pinnedSha256) { fwIntegrityState = InterfaceInfo::kFwRejected; fail("firmware integrity: no image/pin", 0); return false; }
     // Size must match the pinned size exactly before hashing (a wrong size is
     // already a mismatch; refuse without touching the DSP).
     if (size != pinnedSize) {
         LOG("boot: %s firmware integrity FAIL: size %zu != pinned %zu", profile, size, pinnedSize);
+        fwIntegrityState = InterfaceInfo::kFwRejected;
         fail("firmware size mismatch", (uint32_t)size);
         return false;
     }
@@ -292,12 +294,14 @@ bool TGLDmic::verifyFirmwareIntegrity(const unsigned char *fw, size_t size,
         setProperty("FirmwareIntegrity", "FAIL (SHA-256 mismatch)");
         setProperty("FirmwareSha256Expected", pinnedSha256);
         setProperty("FirmwareSha256Actual", got);
+        fwIntegrityState = InterfaceInfo::kFwRejected;
         fail("firmware SHA-256 mismatch", 0);
         return false;
     }
     LOG("boot: %s firmware integrity OK: SHA-256 %s (%zu bytes) matches pinned hash", profile, got, size);
     setProperty("FirmwareIntegrity", "OK");
     setProperty("FirmwareSha256Verified", got);
+    fwIntegrityState = InterfaceInfo::kFwVerified;
     return true;
 }
 

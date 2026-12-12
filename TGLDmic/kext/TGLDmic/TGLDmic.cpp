@@ -543,7 +543,7 @@ void TGLDmic::snapshot(bool verbose) {
 
 void TGLDmic::publish() {
     setProperty("TGLDmicVersion", kTGLDmicVersionString);
-    setProperty("TGLDmicInterface", (unsigned long long)kTGLDmicInterfaceVersion, 32);
+    setProperty(kTGLDmicInterfaceProperty, (unsigned long long)kTGLDmicInterfaceVersion, 32);
     setProperty("TGLDmicPhase", serviceMode ? 4ULL : captureRequested ? 3ULL : bootRequested ? 2ULL : 1ULL, 32);
     if (serviceMode) {
         setProperty("ServiceClients", startCount, 32);

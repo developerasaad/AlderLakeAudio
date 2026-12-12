@@ -136,30 +136,62 @@ static Float32 scalarToDB(Float32 s) {
     return kVolumeMinDB + s * (kVolumeMaxDB - kVolumeMinDB);
 }
 
+// Driver interface version from the kext's registry property
+// (kTGLDmicInterfaceProperty). Readable before IOServiceOpen and independent of
+// the getInfo layout, so a kext of another interface version is identified as
+// such. Returns false if the property is absent or not a number.
+static bool registryInterfaceVersion(io_service_t svc, uint64_t *out) {
+    CFTypeRef v = IORegistryEntryCreateCFProperty(svc, CFSTR(kTGLDmicInterfaceProperty), kCFAllocatorDefault, 0);
+    if (!v) return false;
+    SInt64 n = 0;
+    bool ok = CFGetTypeID(v) == CFNumberGetTypeID() && CFNumberGetValue((CFNumberRef)v, kCFNumberSInt64Type, &n) && n >= 0;
+    CFRelease(v);
+    if (ok) *out = (uint64_t)n;
+    return ok;
+}
+
 static bool openKernel() {
     if (gConn != IO_OBJECT_NULL && gRing) return true;
     io_service_t svc = IOServiceGetMatchingService(MACH_PORT_NULL, IOServiceMatching(kTGLDmicServiceClass));
     if (!svc) { LOG("TGLDmic: kext service not found"); return false; }
+    // Interface version check, step 1 (Requirement 8.10): the registry property.
+    // The single-shot log + publish-nothing policy is task 9.3.
+    uint64_t regVersion = 0;
+    if (registryInterfaceVersion(svc, &regVersion) && !EnhancedAudio::versionCompatible(regVersion)) {
+        LOG("TGLDmic: interface version mismatch: driver v%llu, HAL v%d", regVersion, kTGLDmicInterfaceVersion);
+        IOObjectRelease(svc);
+        return false;
+    }
     kern_return_t kr = IOServiceOpen(svc, mach_task_self(), kTGLDmicUserClientType, &gConn);
     IOObjectRelease(svc);
     if (kr != KERN_SUCCESS) { LOG("TGLDmic: IOServiceOpen failed 0x%x", kr); gConn = IO_OBJECT_NULL; return false; }
-    uint64_t info[6] = {}; uint32_t n = 6;
+    // Step 2: the getInfo reply, indexed by the kTGLDmicInfo* names from
+    // TGLDmicShared.h and checked by EnhancedAudio::checkInfo (version first,
+    // then reply size, service bit, rate and ring geometry).
+    uint64_t info[kTGLDmicInfoCount] = {}; uint32_t n = kTGLDmicInfoCount;
     kr = IOConnectCallScalarMethod(gConn, kTGLDmicMethodGetInfo, nullptr, 0, info, &n);
-    if (kr != KERN_SUCCESS || n != 6 || info[0] != kTGLDmicInterfaceVersion || !(info[1] & 4u) ||
-        info[2] != 48000 || !EnhancedAudio::validGeometry(info[3], info[4], info[5])) {
-        LOG("TGLDmic: interface mismatch kr=0x%x ver=%llu ring=%llu", kr, info[0], info[4]);
+    const EnhancedAudio::InfoStatus st =
+        kr == KERN_SUCCESS ? EnhancedAudio::checkInfo(info, n) : EnhancedAudio::InfoStatus::BadCount;
+    if (kr != KERN_SUCCESS || st != EnhancedAudio::InfoStatus::Ok) {
+        // kIOReturnBadArgument here means the kext's getInfo layout differs from
+        // this HAL's (another interface version without the registry property).
+        LOG("TGLDmic: interface check failed (%{public}s) kr=0x%x driver-ver=%llu HAL-ver=%d profile=%llu caps=0x%llx",
+            EnhancedAudio::infoStatusName(st), kr, info[kTGLDmicInfoVersion], kTGLDmicInterfaceVersion,
+            info[kTGLDmicInfoProfile], info[kTGLDmicInfoCaps]);
         IOServiceClose(gConn); gConn = IO_OBJECT_NULL; return false;
     }
     mach_vm_address_t addr = 0; mach_vm_size_t size = 0;
     kr = IOConnectMapMemory64(gConn, kTGLDmicRingMemoryType, mach_task_self(), &addr, &size, kIOMapAnywhere);
-    if (kr != KERN_SUCCESS || size < info[4]) {
+    if (kr != KERN_SUCCESS || size < info[kTGLDmicInfoRingBytes]) {
         LOG("TGLDmic: map ring failed 0x%x size %llu", kr, size);
         IOServiceClose(gConn); gConn = IO_OBJECT_NULL; return false;
     }
-    gSourceChannels = (UInt32)info[3]; gFrameBytes = (UInt32)info[5];
-    gRingFrames = (UInt32)(info[4] / info[5]);
+    gSourceChannels = (UInt32)info[kTGLDmicInfoChannels]; gFrameBytes = (UInt32)info[kTGLDmicInfoFrameBytes];
+    gRingFrames = (UInt32)(info[kTGLDmicInfoRingBytes] / info[kTGLDmicInfoFrameBytes]);
     gRing = reinterpret_cast<const int32_t *>(addr); gRingSize = size;
-    LOG("TGLDmic: connected, state 0x%llx, ring %llu bytes", info[1], size);
+    LOG("TGLDmic: connected, interface v%llu, profile %llu, caps 0x%llx, state 0x%llx, ring %llu bytes",
+        info[kTGLDmicInfoVersion], info[kTGLDmicInfoProfile], info[kTGLDmicInfoCaps],
+        info[kTGLDmicInfoState], size);
     return true;
 }
 

@@ -7,11 +7,11 @@
 OSDefineMetaClassAndStructors(TGLDmicUserClient, IOUserClient)
 
 const IOExternalMethodDispatch TGLDmicUserClient::sMethods[kTGLDmicMethodCount] = {
-    // function       scalarIn structIn scalarOut structOut
-    { &TGLDmicUserClient::sGetInfo,     0, 0, 6, 0 },
-    { &TGLDmicUserClient::sStart,       0, 0, 0, 0 },
-    { &TGLDmicUserClient::sStop,        0, 0, 0, 0 },
-    { &TGLDmicUserClient::sGetPosition, 0, 0, 3, 0 },
+    // function       scalarIn structIn scalarOut             structOut
+    { &TGLDmicUserClient::sGetInfo,     0, 0, kTGLDmicInfoCount, 0 },
+    { &TGLDmicUserClient::sStart,       0, 0, 0,                 0 },
+    { &TGLDmicUserClient::sStop,        0, 0, 0,                 0 },
+    { &TGLDmicUserClient::sGetPosition, 0, 0, 3,                 0 },
 };
 
 bool TGLDmicUserClient::initWithTask(task_t owningTask, void *securityToken, UInt32 type, OSDictionary *properties) {
@@ -64,12 +64,16 @@ IOReturn TGLDmicUserClient::externalMethod(uint32_t selector, IOExternalMethodAr
 IOReturn TGLDmicUserClient::sGetInfo(OSObject *target, void *, IOExternalMethodArguments *args) {
     auto self = OSDynamicCast(TGLDmicUserClient, target);
     if (!self || !self->owner) return kIOReturnNotAttached;
-    args->scalarOutput[0] = kTGLDmicInterfaceVersion;
-    args->scalarOutput[1] = self->owner->stateBits();
-    args->scalarOutput[2] = TGLDmic::kRate;
-    args->scalarOutput[3] = self->owner->adlService ? 2 : TGLDmic::kChannels;
-    args->scalarOutput[4] = TGLDmic::kRingBytes;
-    args->scalarOutput[5] = self->owner->adlService ? 8 : TGLDmic::kFrameBytes;
+    // Fill the getInfo reply by name (TGLDmicShared.h kTGLDmicInfo*), so the kext
+    // and the HAL agree on the layout without either side hard-coding offsets.
+    args->scalarOutput[kTGLDmicInfoVersion]    = kTGLDmicInterfaceVersion;
+    args->scalarOutput[kTGLDmicInfoState]      = self->owner->stateBits();
+    args->scalarOutput[kTGLDmicInfoRate]       = TGLDmic::kRate;
+    args->scalarOutput[kTGLDmicInfoChannels]   = self->owner->captureChannels();
+    args->scalarOutput[kTGLDmicInfoRingBytes]  = TGLDmic::kRingBytes;
+    args->scalarOutput[kTGLDmicInfoFrameBytes] = self->owner->captureFrameBytes();
+    args->scalarOutput[kTGLDmicInfoProfile]    = self->owner->profileId();
+    args->scalarOutput[kTGLDmicInfoCaps]       = self->owner->capabilityBits();
     return kIOReturnSuccess;
 }
 

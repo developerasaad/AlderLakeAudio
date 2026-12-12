@@ -8,6 +8,7 @@
 #include "DmaBuffer.hpp"
 
 struct IpcMsg;   // IpcReplay.hpp
+namespace InterfaceInfo { struct Inputs; }   // InterfaceInfo.hpp (getInfo field derivation)
 // IPC3 message script of one on-demand capture profile (task 8.6). The Acer and
 // MSI services share one start/stop/finish implementation parameterized by this
 // descriptor. A profile whose script is not yet captured (MSI until task 13.3)
@@ -48,6 +49,13 @@ public:
     IOReturn readPosition(uint64_t *dpibBytes, uint64_t *hostTime, uint64_t *generation);
     IOMemoryDescriptor *ringMemory();             // retained; nullptr if not allocated
     uint32_t stateBits();                         // bit0 dsp up, bit1 streaming, bit2 service mode
+    // getInfo contract fields exposed to the HAL (TGLDmicShared.h). The HAL reads
+    // these at startup alongside the interface version (Requirement 8.10).
+    // Values come from InterfaceInfo.hpp (host-tested).
+    uint32_t profileId() const;                   // kTGLDmicProfile*: active hardware profile
+    uint32_t capabilityBits() const;              // kTGLDmicCap*: capture-ready / pending-IPC3 / firmware integrity
+    uint32_t captureChannels() const;             // interleaved channels delivered for the active profile
+    uint32_t captureFrameBytes() const;           // bytes per interleaved frame for the active profile
     IOService *probe(IOService *provider, SInt32 *score) override;
     IOReturn setPowerState(unsigned long state, IOService *device) override;
     bool start(IOService *provider) override;
@@ -172,6 +180,11 @@ private:
     bool verifyFirmwareIntegrity(const unsigned char *fw, size_t size,
                                  size_t pinnedSize, const char *pinnedSha256,
                                  const char *profile);
+    // Result of the last verifyFirmwareIntegrity() call (InterfaceInfo::FwIntegrity:
+    // kFwUnchecked / kFwVerified / kFwRejected), surfaced to the HAL via
+    // capabilityBits() as kTGLDmicCapFirmwareOk / kTGLDmicCapFirmwareFail (Req 7.6/7.7).
+    uint32_t fwIntegrityState {0};
+    InterfaceInfo::Inputs interfaceInputs() const;   // member state -> InterfaceInfo (Capture.cpp)
     bool bootDsp();
 
     // ---- Phase 3: DMIC capture test (only with -tgldmiccap, implies boot) ----
