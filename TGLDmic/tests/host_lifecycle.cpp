@@ -8,6 +8,7 @@
 //   c++ -std=c++17 -Wall -Wextra -Werror -Ikext/TGLDmic tests/host_lifecycle.cpp -o /tmp/host_lifecycle
 #include "Lifecycle.hpp"
 #include "MsiDmicProfile.hpp"
+#include "DmaSg.hpp"
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
@@ -358,6 +359,159 @@ void testBufferReleaseOnClose() {
     assert(steps == 20000);
 }
 
+// --- Task 8.6 hardware fix: DMA allocation stays possible across sessions ---
+// Every session ends with the DSP off (Req 8.4) and its buffers freed (Req
+// 8.11), so every start allocates the 512 KiB firmware buffer again. Model of
+// the low memory below 4 GB after some uptime: pages held by other kernel users
+// everywhere, no free run of 128 pages (the base's kmem_alloc_contig request,
+// "vm_page_find_contiguous(num=128,low=1048575): found 0 pages" on the MSI),
+// but plenty of free single pages (what KMA_LOMEM takes). The rig allocates
+// like the kext: bootDsp takes the loader buffer + BDL page and frees both at
+// the end of the boot; ringMemory/startService take the ring, page table and
+// BDL; the last stop frees the page table and BDL; the last close frees the
+// ring. Buffers are built with DmaSg exactly as DspBoot.cpp / Capture.cpp do.
+struct LowMem {
+    static constexpr uint32_t kPages = 8192;            // 32 MiB of low pages modelled
+    static constexpr uint64_t kBasePfn = 0x20000;       // from 512 MiB
+    static constexpr uint32_t kPinStride = 64;          // a page held every 64: no run >= 64
+    std::vector<uint8_t> used = std::vector<uint8_t>(kPages, 0);
+    uint32_t seed = 0x86u;
+    uint32_t rnd(uint32_t n) { seed = seed * 1103515245u + 12345u; return (seed >> 16) % n; }
+    LowMem() {
+        for (uint32_t i = 0; i < kPages; i++) used[i] = (i % kPinStride == 0 || rnd(4) == 0) ? 2 : 0;   // 2 = others
+    }
+    uint32_t longestFreeRun() const {
+        uint32_t best = 0, cur = 0;
+        for (uint8_t u : used) { cur = u ? 0 : cur + 1; if (cur > best) best = cur; }
+        return best;
+    }
+    // Other kernel users come and go between sessions; the pinned pages stay.
+    void churn() {
+        for (int k = 0; k < 200; k++) {
+            const uint32_t i = rnd(kPages);
+            if (i % kPinStride == 0 || used[i] == 1) continue;
+            used[i] = used[i] ? 0 : 2;
+        }
+    }
+    // KMA_LOMEM model: any free low pages, scattered.
+    bool takePages(uint32_t n, std::vector<uint32_t> &out) {
+        out.clear();
+        for (uint32_t k = 0, start = rnd(kPages); k < kPages && out.size() < n; k++) {
+            const uint32_t i = (start + k) % kPages;
+            if (!used[i]) { used[i] = 1; out.push_back(i); }
+        }
+        if (out.size() == n) return true;
+        give(out);
+        return false;
+    }
+    void give(std::vector<uint32_t> &pages) { for (uint32_t i : pages) used[i] = 0; pages.clear(); }
+    uint32_t ours() const { uint32_t n = 0; for (uint8_t u : used) n += u == 1; return n; }
+    static uint64_t addr(uint32_t i) { return (kBasePfn + i) * DmaSg::kPageBytes; }
+};
+
+struct SgBuf {
+    std::vector<uint32_t> pages;
+    std::vector<DmaSg::Segment> store;
+    DmaSg::List list {nullptr, 0, 0, 0};
+    bool held() const { return !pages.empty(); }
+    // DmaBuffer::alloc: page-rounded, at most maxSegments discontiguous runs.
+    bool alloc(LowMem &m, uint64_t bytes, uint32_t maxSegments) {
+        assert(!held());
+        const uint32_t n = uint32_t((bytes + DmaSg::kPageBytes - 1) / DmaSg::kPageBytes);
+        if (!m.takePages(n, pages)) return false;
+        store.assign(maxSegments, DmaSg::Segment{0, 0});
+        list = DmaSg::List{store.data(), maxSegments, 0, 0};
+        for (uint32_t i : pages)
+            if (DmaSg::append(list, LowMem::addr(i), DmaSg::kPageBytes) != DmaSg::Error::None) { release(m); return false; }
+        return true;
+    }
+    void release(LowMem &m) { m.give(pages); list = DmaSg::List{nullptr, 0, 0, 0}; }
+};
+
+struct DmaRig {
+    static constexpr uint64_t kFw = 525056 - 768, kRing = 0x10000, kPeriod = 0x4000;
+    LowMem &m;
+    SgBuf loader, ldrBdl, ring, pt, capBdl;
+    bool dspOn = false, dma = false, power = false;
+    unsigned boots = 0, maxLoaderEntries = 0, maxRingEntries = 0;
+    explicit DmaRig(LowMem &mem) : m(mem) {}
+    bool streaming() const { return dma; }
+    bool powerUp() { power = true; return true; }
+    void releasePower() { power = false; }
+    bool firmwareRunning() { return dspOn; }
+    bool bootFirmware() {                                      // TGLDmic::bootDsp
+        if (!loader.alloc(m, kFw, DmaSg::kMaxSegments) || !ldrBdl.alloc(m, DmaSg::kBdlBytes, 1)) {
+            if (loader.held()) loader.release(m);
+            return false;
+        }
+        DmaSg::Bdle b[DmaSg::kMaxEntries] {};
+        const DmaSg::Built r = DmaSg::build(loader.list, kFw, 0, b, DmaSg::kMaxEntries);
+        assert(r.error == DmaSg::Error::None && r.entries >= 2 && r.entries <= 128);
+        if (r.entries > maxLoaderEntries) maxLoaderEntries = r.entries;
+        loader.release(m); ldrBdl.release(m);                  // the boot's teardown frees both
+        dspOn = true; ++boots;
+        return true;
+    }
+    void abandonBoot() { dspOn = false; power = false; }
+    void claimDsp() {}
+    bool ensureCaptureBuffers() {                              // TGLDmic::ensureCaptureBuffers
+        if ((ring.held() || ring.alloc(m, kRing, uint32_t(kRing / DmaSg::kPageBytes))) &&
+            (pt.held() || pt.alloc(m, 4096, 1)) && (capBdl.held() || capBdl.alloc(m, DmaSg::kBdlBytes, 1))) return true;
+        releaseSession();
+        return false;
+    }
+    void releaseSession() { if (pt.held()) pt.release(m); if (capBdl.held()) capBdl.release(m); }
+    void releaseAll() { if (ring.held()) ring.release(m); releaseSession(); }
+    bool startPipeline() {                                     // startService + prepareCaptureStream
+        if (!ensureCaptureBuffers()) return false;
+        uint8_t table[4096] {};
+        assert(DmaSg::pageTable(ring.list, kRing, table, sizeof(table)) == DmaSg::Error::None);
+        DmaSg::Bdle b[DmaSg::kMaxEntries] {};
+        const DmaSg::Built r = DmaSg::build(ring.list, kRing, uint32_t(kPeriod), b, DmaSg::kMaxEntries);
+        assert(r.error == DmaSg::Error::None && r.entries >= 4 && r.entries <= 16);
+        if (r.entries > maxRingEntries) maxRingEntries = r.entries;
+        dma = true;
+        return true;
+    }
+    void idle() { dma = false; dspOn = false; power = false; releaseSession(); }   // finishService
+    void rollback() { idle(); }
+    void finish() { idle(); }
+    uint32_t buffersHeld() const {                             // TGLDmic::dmaBuffersHeld
+        return loader.held() + ldrBdl.held() + ring.held() + pt.held() + capBdl.held();
+    }
+};
+
+void testFragmentedAllocationCycles() {
+    LowMem mem;
+    DmaRig rig(mem);
+    GateIn in = gateFor(Prof::MsiReady);
+    uint32_t clients = 0, open = 0;
+    for (int cycle = 0; cycle < 50; cycle++) {
+        mem.churn();
+        // The base's request could not be met in this memory: no 128-page run.
+        assert(mem.longestFreeRun() < 128);
+        // HAL StartIO: open the user client, map the ring (ringMemory), start.
+        ++open;
+        assert(rig.ensureCaptureBuffers());
+        const StartOutcome o = clientStart(rig, in, clients);
+        assert(o.gate == Gate::Proceed && o.result == StartResult::Streaming && clients == 1);
+        assert(rig.streaming() && rig.ring.held() && rig.pt.held() && rig.capBdl.held() && !rig.loader.held());
+        // HAL StopIO: stop (finishService frees the session buffers), close (the last close frees the ring).
+        assert(clientStop(rig, clients) == StopResult::TornDown && clients == 0);
+        assert(!rig.pt.held() && !rig.capBdl.held() && rig.ring.held());
+        --open;
+        if (releaseBuffersOnClose(open, clients, false)) rig.releaseAll();
+        // Req 8.11: nothing held after the final stop and close; the DSP is idle.
+        assert(rig.buffersHeld() == 0 && mem.ours() == 0 && !rig.dspOn && !rig.power);
+    }
+    assert(rig.boots == 50);
+    // The scattered layouts were really exercised (more entries than the contiguous 2 / 4).
+    assert(rig.maxLoaderEntries > 2 && rig.maxRingEntries > 4);
+    std::printf("host_lifecycle: 50 start/stop cycles in fragmented low memory (longest free run < 128 pages): "
+                "all allocations met, up to %u loader / %u ring BDL entries, nothing held after each close\n",
+                rig.maxLoaderEntries, rig.maxRingEntries);
+}
+
 }  // namespace
 
 int main() {
@@ -370,6 +524,7 @@ int main() {
     testBoundedStop();
     testRandomSequences();
     testBufferReleaseOnClose();
+    testFragmentedAllocationCycles();
     std::printf("host_lifecycle: all lifecycle checks passed "
                 "(gate, shipped MSI proceeds: 50 sessions, no-script pending guard, order, refcount, rollback, "
                 "2 s stop budget, 72000 random steps, "

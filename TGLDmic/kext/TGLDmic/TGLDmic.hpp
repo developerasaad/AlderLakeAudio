@@ -217,7 +217,7 @@ private:
     uint32_t capRetries {0};
     bool regSnapTaken {false};
     void snapshotRegs();
-    bool prepareLoaderStream(uint32_t globalIndex, uint32_t tag, size_t fwBytes);
+    bool prepareLoaderStream(uint32_t globalIndex, uint32_t tag, size_t fwBytes, uint32_t bdlEntries);
     bool releaseLoaderStream(uint32_t globalIndex);
     void gating(bool enable);
     uint32_t targetCoreMask() const;

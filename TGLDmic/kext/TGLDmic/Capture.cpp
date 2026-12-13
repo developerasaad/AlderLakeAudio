@@ -106,26 +106,29 @@ bool TGLDmic::replay(const IpcMsg *list, uint32_t count, const char *phase) {
 bool TGLDmic::prepareCaptureStream(uint32_t idx, uint32_t tag) {
     if (!Enhanced::validStream(idx, numIn, tag) ||
         !ringBuf.virt || !ptBuf.virt || !capBdl.virt ||
-        !Enhanced::validPageRange(ringBuf.iova, RING_BYTES) ||
         !Enhanced::validPageRange(ptBuf.iova, 4096) ||
-        !Enhanced::validPageRange(capBdl.iova, 4096) ||
-        ringBuf.size < RING_BYTES || ptBuf.size < 4096 || capBdl.size < 4096) {
+        !Enhanced::validPageRange(capBdl.iova, DmaSg::kBdlBytes) ||
+        ringBuf.size < RING_BYTES || ptBuf.size < 4096 || capBdl.size < DmaSg::kBdlBytes) {
         capFail("invalid DMA range or stream", idx); return false;
     }
     uint32_t sd = sdOffset(idx);
-    // page table for the DSP host component: 20-bit PFNs packed 2.5 bytes each (snd_sof_create_page_table)
-    uint8_t *pt = ptBuf.virt;
-    for (uint32_t i = 0; i < PAGES; i++) {
-        uint32_t pfn = (uint32_t)((ringBuf.iova + i * 4096ULL) >> 12);
-        uint8_t *p = pt + ((5 * i) >> 1);
-        uint32_t v = (i & 1) ? ((p[0] & 0xF) | (pfn << 4)) : pfn;
-        p[0] = v & 0xFF; p[1] = (v >> 8) & 0xFF; p[2] = (v >> 16) & 0xFF; p[3] = (v >> 24) & 0xFF;
+    // Task 8.6 hardware fix: the ring is scatter-gather below 4 GB (Linux SOF
+    // PCM buffers are SNDRV_DMA_TYPE_DEV_SG). Page table for the DSP host
+    // component: one 20-bit PFN per ring page, packed 2.5 bytes each
+    // (snd_sof_create_page_table); BDL: one entry per contiguous run within each
+    // 16 KiB period (hda_setup_bdle), so a contiguous ring gives the base's 4
+    // entries and a fully scattered one 16. DmaSg checks every page is aligned
+    // and below 4 GB, and every entry 128-byte aligned, below 4 GB, 2..256.
+    const DmaSg::Error pte = DmaSg::pageTable(ringBuf.list, RING_BYTES, ptBuf.virt, ptBuf.size);
+    if (pte != DmaSg::Error::None) {
+        LOG("cap: ring page table refused: %s (%u segments)", DmaSg::errorText(pte), ringBuf.segments());
+        capFail("ring page table refused", (uint32_t)pte); return false;
     }
-    struct Bdle { uint32_t lo, hi, len, ioc; };
-    auto bdl = reinterpret_cast<Bdle *>(capBdl.virt);
-    for (uint32_t i = 0; i < RING_BYTES / PERIOD_BYTES; i++) {
-        uint64_t a = ringBuf.iova + i * PERIOD_BYTES;
-        bdl[i] = { (uint32_t)a, (uint32_t)(a >> 32), PERIOD_BYTES, 0 };
+    const DmaSg::Built cb = DmaSg::build(ringBuf.list, RING_BYTES, PERIOD_BYTES,
+                                         reinterpret_cast<DmaSg::Bdle *>(capBdl.virt), DmaSg::kMaxEntries);
+    if (cb.error != DmaSg::Error::None) {
+        LOG("cap: ring BDL refused: %s (%u segments)", DmaSg::errorText(cb.error), ringBuf.segments());
+        capFail("ring BDL refused", (uint32_t)cb.error); return false;
     }
     ptBuf.sync(); capBdl.sync();
 
@@ -137,11 +140,12 @@ bool TGLDmic::prepareCaptureStream(uint32_t idx, uint32_t tag) {
     const uint16_t fmt = CaptureProfile::geometry(CaptureProfile::kind(adlCapture, msiService)).hdaFormat;
     HdaRegs r = regs();
     if (!FailureIsolation::claimCapture(r, hdaCaps(), capClaim, idx, tag, RING_BYTES, fmt,
-                                        RING_BYTES / PERIOD_BYTES - 1, capBdl.iova)) {
+                                        (uint16_t)(cb.entries - 1), capBdl.iova)) {
         capFail("capture stream reset", r32(sd)); return false;
     }
-    LOG("cap: stream %u (sd 0x%x) tag %u ring %u B @iova 0x%llx, page table @0x%llx, bdl @0x%llx", idx, sd, tag,
-        RING_BYTES, (unsigned long long)ringBuf.iova, (unsigned long long)ptBuf.iova, (unsigned long long)capBdl.iova);
+    LOG("cap: stream %u (sd 0x%x) tag %u ring %u B in %u segment(s) from @iova 0x%llx, page table @0x%llx, bdl @0x%llx LVI %u",
+        idx, sd, tag, RING_BYTES, ringBuf.segments(), (unsigned long long)ringBuf.iova, (unsigned long long)ptBuf.iova,
+        (unsigned long long)capBdl.iova, cb.entries - 1);
     return true;
 }
 
@@ -151,9 +155,16 @@ bool TGLDmic::prepareCaptureStream(uint32_t idx, uint32_t tag) {
 // and the BDL are per session: released when a session ends or a start fails
 // (task 10.4) and allocated again by the next start. A failed allocation keeps
 // nothing but the ring.
+// Task 8.6 hardware fix: the ring is scatter-gather (at most one segment per
+// page), the page table and the BDL are one page each; nothing needs a
+// multi-page physically contiguous run, so a fragmented low memory no longer
+// refuses a start. The HAL's mapping of the ring is unchanged (same
+// IOBufferMemoryDescriptor type, size and read-only map).
+static_assert(DmaSg::worstEntries(RING_BYTES, PERIOD_BYTES) <= DmaSg::kMaxEntries &&
+              PAGES <= DmaSg::kMaxSegments, "a fully scattered ring fits one BDL");
 bool TGLDmic::ensureCaptureBuffers() {
-    if ((ringBuf.mem || ringBuf.alloc(pci, RING_BYTES)) && (ptBuf.mem || ptBuf.alloc(pci, 4096)) &&
-        (capBdl.mem || capBdl.alloc(pci, 4096))) return true;
+    if ((ringBuf.mem || ringBuf.alloc(pci, RING_BYTES, PAGES)) && (ptBuf.mem || ptBuf.alloc(pci, 4096)) &&
+        (capBdl.mem || capBdl.alloc(pci, DmaSg::kBdlBytes))) return true;
     releaseSessionBuffers();
     return false;
 }
