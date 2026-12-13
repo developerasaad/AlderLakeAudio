@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: BSD-3-Clause
-// Copyright (c) 2026, TGLDmic contributors.
-// Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
+// Part of AlderLakeAudio. See LICENSE and NOTICE at the repository root.
 // Host test for the scatter-gather BDL and page-table builder (DmaSg.hpp,
 // ring's BDL and SOF page table, built from page segments below 4 GB as Linux
 // v6.12 does (hda-loader.c hda_cl_prepare: SNDRV_DMA_TYPE_DEV_SG;

@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: BSD-3-Clause
-// Copyright (c) 2026, TGLDmic contributors.
-// Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
+// Part of AlderLakeAudio. See LICENSE and NOTICE at the repository root.
 // Scatter-gather description of a DMA buffer for the HDA stream descriptors
 // kernel and on the host (tests/host_dma_sg.cpp, tests/host_lifecycle.cpp).
 //

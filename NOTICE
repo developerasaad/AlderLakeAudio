@@ -1,8 +1,8 @@
 AlderLakeAudio
 Copyright (c) 2026 Asaad Khan. All rights reserved.
 
-The original AlderLakeAudio code and documentation are covered by LICENSE.
-This file records the third-party material the project includes or uses.
+The original AlderLakeAudio material is covered by LICENSE. This file records
+the third-party material the project includes, adapts or used as a reference.
 The full license texts are in the LICENSES directory.
 
 Included, modified third-party source
@@ -11,19 +11,41 @@ AppleALC
     Copyright (c) 2016-2017, vit9696. BSD-3-Clause.
     Source: https://github.com/acidanthera/AppleALC
     Baseline: commit ff01db21749271916d44605503499ceaa61d94b2.
-    Specialized here for the Realtek ALC256, layout 200 and the Alder Lake
-    controller. It keeps the AppleALC name and bundle identifier.
+    The AppleALC source code is unchanged from the baseline. This project
+    reduced the codec resources to the Realtek ALC256 and changed the resource
+    and project files listed below. AppleALC keeps its name and bundle
+    identifier.
+    - Resources/ALC256/layout200.xml and Resources/ALC256/Platforms200.xml are
+      adapted from the upstream ALC256 layouts (layout 88, 95, 97 and
+      Platforms 67, 99) and remain under AppleALC's BSD-3-Clause license.
+    - Resources/ALC256/Info.plist, Resources/Controllers.plist,
+      Resources/PinConfigs.kext/Contents/Info.plist and
+      AppleALC.xcodeproj/project.pbxproj are modified upstream files and
+      remain under AppleALC's BSD-3-Clause license.
     License text: LICENSES/AppleALC-BSD-3-Clause.txt
 
 TGLDmic
     Copyright (c) 2026, Konstantinos (labrouss) and TGLDmic contributors.
     BSD-3-Clause.
-    Source: https://github.com/labrouss/TGLDmic
-    Baseline: the TGLDmic-Enhanced fork, commit
-    e62f80525aa4ace3ac341df7b128c802266e5cd9
-    (https://github.com/rodrigosalesf/TGLDmic-Enhanced).
-    Specialized here for the Alder Lake digital microphone. It keeps the
-    TGLDmic name and bundle identifier.
+    Source: https://github.com/labrouss/TGLDmic, through the TGLDmic-Enhanced
+    fork https://github.com/rodrigosalesf/TGLDmic-Enhanced.
+    Baseline: TGLDmic-Enhanced commit e62f80525aa4ace3ac341df7b128c802266e5cd9,
+    which contains the labrouss/TGLDmic history up to commit d13dafa.
+    TGLDmic keeps its name and bundle identifiers.
+    - Upstream files modified by this project carry a header that names the
+      upstream copyright holders and BSD-3-Clause license, followed by
+      "Modifications: Copyright (c) 2026 Asaad Khan". The upstream code in
+      those files remains under BSD-3-Clause.
+    - Files added by this project carry an "Asaad Khan. All rights reserved."
+      header and are covered by LICENSE. None of their names appears in the
+      upstream TGLDmic or TGLDmic-Enhanced histories, and a line comparison
+      against the upstream baseline, Linux and Sound Open Firmware found no
+      copied code text.
+    - Exception: the IPC3 message words in kext/TGLDmic/MsiDmicProfile.hpp
+      were recorded from Linux on the MSI Modern 14 C12MO. They are identical
+      to the words in the upstream AcerDmicProfile.hpp, because both machines
+      run the same firmware and topology. That data remains attributed to the
+      upstream TGLDmic contributors under BSD-3-Clause.
     License text: LICENSES/TGLDmic-BSD-3-Clause.txt
 
 Included, unmodified binary
@@ -41,16 +63,25 @@ time at the commits recorded in Dependencies.lock. They are neither modified
 nor bundled. AppleALC requires Lilu at run time; it is installed separately
 through OpenCore.
 
-Other references
-----------------
-AudioService's AppleALC user-client interaction was developed with MicFix as a
-technical reference. MicFix declared no license at the revision that was
-consulted. No MicFix source file or binary is included in this repository or
-in any release.
+MicFix
+------
+MicFix by WingLim (https://github.com/WingLim/MicFix), revision
+ff9c0cd5d7a6f678aa0d42b9bc6f32a3e32b69e7, declares no license.
+No MicFix file is included in this repository or in any release. AudioService
+was developed with MicFix as a reference. These parts are derived from it:
+- the call sequence that opens ALCUserClientProvider and sends a verb with
+  IOConnectCallScalarMethod (selector 0, three scalar inputs, one output),
+  in AudioService/Sources/audioservice/VerbClient.swift;
+- the IORegistry parent walk from ALCUserClientProvider to HDEF, in
+  AudioService/Sources/audioservice/Identity.swift;
+- the use of the CoreAudio output DataSource property as a jack trigger, in
+  AudioService/Sources/audioservice/Listener.swift;
+- the constant name ALCVERB_PROVIDER.
+The call interface itself is defined by AppleALC. No MicFix code that writes
+codec state, and no MicFix codec values, are used.
 
 Provenance
 ----------
-The AppleALC and TGLDmic sources in this repository began as snapshots of the
-baseline commits above, not as clones of the upstream Git history. The
-project's own changes to those snapshots are recorded in this repository's
-Git history. Upstream copyright notices and licenses are retained unchanged.
+The AppleALC and TGLDmic sources began as snapshots of the baseline commits
+above, not as clones of the upstream Git history. This project's changes are
+recorded in its Git history.

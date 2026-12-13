@@ -1,3 +1,7 @@
+// Derived from TGLDmic: Copyright (c) 2026, Konstantinos (labrouss) and
+// TGLDmic contributors. BSD-3-Clause; see TGLDmic/LICENSE.
+// Modifications: Copyright (c) 2026 Asaad Khan. All rights reserved.
+// See LICENSE and NOTICE at the repository root.
 // Interface shared by TGLDmic.kext (TGLDmicUserClient) and TGLDmic.driver (HAL plug-in).
 //
 // This header is the single source of truth for the kext<->HAL contract: the

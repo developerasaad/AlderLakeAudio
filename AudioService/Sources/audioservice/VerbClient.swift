@@ -1,5 +1,8 @@
 // Copyright (c) 2026 Asaad Khan.
 // All rights reserved.
+// The ALCUserClientProvider open and IOConnectCallScalarMethod call sequence was
+// derived from MicFix by WingLim (https://github.com/WingLim/MicFix), which
+// declares no license. See NOTICE.
 
 import Foundation
 import IOKit

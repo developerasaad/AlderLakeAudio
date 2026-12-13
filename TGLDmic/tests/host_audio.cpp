@@ -1,3 +1,7 @@
+// Derived from TGLDmic: Copyright (c) 2026, Konstantinos (labrouss) and
+// TGLDmic contributors. BSD-3-Clause; see TGLDmic/LICENSE.
+// Modifications: Copyright (c) 2026 Asaad Khan. All rights reserved.
+// See LICENSE and NOTICE at the repository root.
 #include "../hal/EnhancedAudio.hpp"
 #include <cassert>
 #include <cmath>

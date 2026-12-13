@@ -1,3 +1,7 @@
+// Derived from TGLDmic: Copyright (c) 2026, Konstantinos (labrouss) and
+// TGLDmic contributors. BSD-3-Clause; see TGLDmic/LICENSE.
+// Modifications: Copyright (c) 2026 Asaad Khan. All rights reserved.
+// See LICENSE and NOTICE at the repository root.
 // tgldmic-probe: talk to TGLDmic.kext directly (no Core Audio) - start the DMIC pipeline,
 // read N seconds from the shared ring, print per-channel levels and optionally write a WAV.
 //   tgldmic-probe [seconds] [out.wav]

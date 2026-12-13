@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: BSD-3-Clause
-// Copyright (c) 2026, TGLDmic contributors.
-// Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
+// Part of AlderLakeAudio. See LICENSE and NOTICE at the repository root.
 // kext's logLine / logKeyed and the HAL's LOG_TEXT use (LogLimit.hpp). No
 // hardware, no kernel headers:
 //   c++ -std=c++17 -Wall -Wextra -Werror -Ikext/TGLDmic tests/host_loglimit.cpp -o /tmp/host_loglimit

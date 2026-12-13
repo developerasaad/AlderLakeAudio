@@ -1,3 +1,7 @@
+// Derived from TGLDmic: Copyright (c) 2026, Konstantinos (labrouss) and
+// TGLDmic contributors. BSD-3-Clause; see TGLDmic/LICENSE.
+// Modifications: Copyright (c) 2026 Asaad Khan. All rights reserved.
+// See LICENSE and NOTICE at the repository root.
 // Phase 2: boot the cAVS 1.8 (Comet Lake / Cannon Lake) or cAVS 2.5 (Tiger Lake) audio DSP
 // with Intel production-signed SOF firmware next to AppleHDA.
 // Sequence mirrors Linux sound/soc/sof/intel/hda-loader.c (cl_dsp_init + hda_cl_copy_fw),

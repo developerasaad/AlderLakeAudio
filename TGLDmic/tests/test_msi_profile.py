@@ -1,6 +1,6 @@
-# SPDX-License-Identifier: BSD-3-Clause
-# Copyright (c) 2026, TGLDmic contributors.
-# Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
+# Copyright (c) 2026 Asaad Khan.
+# All rights reserved.
+# Part of AlderLakeAudio. See LICENSE and NOTICE at the repository root.
 """MSI IPC3 script: the arrays in MsiDmicProfile.hpp
 hash to the converter's normalized_sha256 and carry the MSI DAI/stream values."""
 import hashlib

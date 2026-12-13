@@ -1,3 +1,7 @@
+# Derived from TGLDmic: Copyright (c) 2026, Konstantinos (labrouss) and
+# TGLDmic contributors. BSD-3-Clause; see TGLDmic/LICENSE.
+# Modifications: Copyright (c) 2026 Asaad Khan. All rights reserved.
+# See LICENSE and NOTICE at the repository root.
 # TGLDmic.driver (Core Audio HAL plug-in) + tgldmic-probe. Build on macOS.
 OUT    = build/TGLDmic.driver
 ARCH   = -arch x86_64 -mmacosx-version-min=10.15
