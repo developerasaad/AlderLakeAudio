@@ -46,9 +46,16 @@ Build on Intel macOS Sequoia with the selected Xcode toolchain:
 ./Scripts/build.sh
 ```
 
-Version tags publish the release archive and SHA-256 checksum through GitHub
-Actions after the build and package validation gates pass. GitHub-hosted builds
-do not replace physical audio validation.
+Pull requests, ordinary pushes to `main`, and manual build dispatches compile,
+validate, and upload workflow artifacts only. To publish a release, use the
+**Build and release** workflow’s manual dispatch form, enable publication, and
+enter the exact value from `VERSION`. The workflow validates that the selected
+commit belongs to `main`, builds that exact commit, creates `v<version>` against
+the verified commit, and publishes the archive and SHA-256 checksum. It refuses
+an existing release or a tag pointing to a different commit.
+
+Version-tagged workflow runs use the same validation and publication path.
+GitHub-hosted builds do not replace physical audio validation.
 
 ## Licensing
 
