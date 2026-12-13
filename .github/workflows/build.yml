@@ -22,9 +22,11 @@ permissions:
 jobs:
   build:
     runs-on: macos-15-intel
+    # Only superseded pull-request builds are cancelled. Every other run keeps a
+    # unique group so a version-increase build can never be cancelled or replaced.
     concurrency:
-      group: alderlakeaudio-build-${{ github.event_name }}-${{ github.ref }}
-      cancel-in-progress: true
+      group: alderlakeaudio-build-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     outputs:
       publish: ${{ steps.release-signal.outputs.publish }}
       version: ${{ steps.release-signal.outputs.version }}
@@ -48,25 +50,38 @@ jobs:
         run: |
           set -euo pipefail
           version=$(tr -d '\n' < VERSION)
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "VERSION is not major.minor.patch" >&2; exit 1; }
           source_sha=$(git rev-parse HEAD)
           publish=false
 
           if [[ "$EVENT_NAME" == "workflow_dispatch" && "$MANUAL_PUBLISH" == "true" ]]; then
             publish=true
           elif [[ "$EVENT_NAME" == "push" && "$REF_TYPE" == "tag" ]]; then
-            [[ "$REF_NAME" == "v${version}" ]]
+            [[ "$REF_NAME" == "v${version}" ]] || { echo "Tag $REF_NAME does not match VERSION $version" >&2; exit 1; }
             publish=true
           elif [[ "$EVENT_NAME" == "push" && "$REF_NAME" == "main" && "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            # An intentional VERSION increase on main is the release signal.
             if git cat-file -e "$BEFORE_SHA:VERSION" 2>/dev/null; then
               previous=$(git show "$BEFORE_SHA:VERSION" | tr -d '\n')
-              [[ "$previous" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-              if [[ "$previous" != "$version" ]]; then
+              if [[ "$previous" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$previous" != "$version" ]]; then
                 highest=$(printf '%s\n%s\n' "$previous" "$version" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)
-                [[ "$highest" == "$version" ]]
-                publish=true
+                if [[ "$highest" == "$version" ]]; then
+                  publish=true
+                else
+                  echo "VERSION decreased from $previous to $version; building without publishing."
+                fi
               fi
             fi
+          fi
+
+          # Publication is eligible only for a revision contained in main. Ordinary
+          # pull-request and branch builds are never subject to this requirement.
+          if [[ "$publish" == "true" ]]; then
+            git fetch --no-tags origin main
+            git merge-base --is-ancestor "$source_sha" origin/main || {
+              echo "Revision $source_sha is not contained in main; refusing to publish." >&2
+              exit 1
+            }
           fi
 
           {
@@ -211,7 +226,7 @@ jobs:
           else
             gh release create "$tag" "$archive" "$checksum" --draft \
               --title "AlderLakeAudio $VERSION" \
-              --notes "AlderLakeAudio $VERSION\n\nSee Installation.md in the release archive. GitHub-hosted build validation does not replace physical audio validation."
+              --notes "$(printf 'AlderLakeAudio %s\n\nSee Installation.md in the release archive.\nThe package is unsigned and not notarized. GitHub-hosted build validation does not replace physical audio validation.' "$VERSION")"
           fi
 
           test "$(gh release view "$tag" --json assets --jq '.assets | length')" -eq 2
