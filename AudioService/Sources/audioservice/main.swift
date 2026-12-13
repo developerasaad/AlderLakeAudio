@@ -4,8 +4,6 @@
 import Foundation
 import AudioServiceCore
 
-let audioServiceVersion = "0.1.0"
-
 private func installSignalHandlers(_ onSignal: @escaping () -> Void) -> [DispatchSourceSignal] {
     [SIGTERM, SIGINT].map { signalNumber in
         signal(signalNumber, SIG_IGN)
