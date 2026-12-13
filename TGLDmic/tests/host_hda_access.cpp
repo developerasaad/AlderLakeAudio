@@ -175,24 +175,21 @@ bool strictExpected(uint32_t off, uint32_t w) {
 }
 
 void bar0Guard() {
-    const Layout sh = layout(Policy::Shared), st = layout(Policy::Strict), ro = layout(Policy::ReadOnly);
+    const Layout st = layout(Policy::Strict), ro = layout(Policy::ReadOnly);
     unsigned strictAllowed = 0;
     for (uint32_t w : { 1u, 2u, 4u }) {
         for (uint32_t off = 0; off < kBar + 8; off += w) {
-            const bool a = bar0WriteAllowed(sh, off, w, 0, 0), s = bar0WriteAllowed(st, off, w, 0, 0);
+            const bool s = bar0WriteAllowed(st, off, w, 0, 0);
             assert(!bar0WriteAllowed(ro, off, w, 0, 0));
-            if (off + w > kBar) { assert(!a && !s); continue; }
-            if (forbiddenAll(off, w)) { assert(!a && !s); continue; }
+            if (off + w > kBar) { assert(!s); continue; }
+            if (forbiddenAll(off, w)) { assert(!s); continue; }
             assert(s == strictExpected(off, w));
             strictAllowed += s;
-            // Shared: everything outside the denylist except partial PPCTL/EM2 writes.
-            const bool partialShared = (inRange(off, w, kPp + 4, 4) || inRange(off, w, kEm2, 4)) && w != 4;
-            assert(a == !partialShared);
         }
-        assert(!bar0WriteAllowed(sh, 0x101, 2, 0, 0) && !bar0WriteAllowed(st, 0x142, 4, 0, 0));   // misaligned
+        assert(!bar0WriteAllowed(st, 0x101, 2, 0, 0) && !bar0WriteAllowed(st, 0x142, 4, 0, 0));   // misaligned
     }
     assert(strictAllowed > 0);
-    assert(!bar0WriteAllowed(sh, 0x100, 3, 0, 0));   // odd width
+    assert(!bar0WriteAllowed(st, 0x100, 3, 0, 0));   // odd width
 
     // Named forbidden registers, every policy, any value.
     const uint32_t named[] = { HDA::GCAP, HDA::GCTL, 0x0C /*WAKEEN*/, HDA::STATESTS, 0x10 /*GSTS*/,
@@ -201,38 +198,36 @@ void bar0Guard() {
                                0x60, 0x64, 0x68 /*ICOI/ICII/ICIS*/, 0x70, 0x74 /*DPLBASE/DPUBASE*/,
                                kMl, kMl + 0x40, kMl + 0x44 /*LCTL.SPA*/, kMl + 0x84 };
     for (uint32_t off : named)
-        for (Policy p : { Policy::Shared, Policy::Strict, Policy::ReadOnly })
+        for (Policy p : { Policy::Strict, Policy::ReadOnly })
             for (uint32_t w : { 1u, 2u, 4u })
                 if (off % w == 0) assert(!bar0WriteAllowed(layout(p), off, w, 0x12345678, 0));
     // Strict only: other descriptors, PPCH/PPSTS, D0I3C, DPIB, GTS.
     for (uint32_t i = 0; i < 16; i++) {
         if (i == 6 || i == 15) continue;
-        assert(!bar0WriteAllowed(st, sdOffset(i), 4, 0, 0) && bar0WriteAllowed(sh, sdOffset(i), 4, 0, 0));
+        assert(!bar0WriteAllowed(st, sdOffset(i), 4, 0, 0));
         assert(!bar0WriteAllowed(st, kSpb + 8 + 8 * i, 4, 0, 0));
     }
     for (uint32_t off : { kPp + 0u, kPp + 8u, 0x1084u + 0x20u * 6, 0x500u, 0x1000u })
         assert(!bar0WriteAllowed(st, off, 4, 0, 0));
-    assert(!bar0WriteAllowed(st, kD0i3c, 1, 0, 0) && bar0WriteAllowed(sh, kD0i3c, 1, 0, 0));
+    assert(!bar0WriteAllowed(st, kD0i3c, 1, 0, 0));
 
-    // Value checks. PPCTL: GPROCEN/PIE never change (all policies, K8).
+    // Value checks. PPCTL: GPROCEN/PIE never change (K8).
     const uint32_t g = HDA::PPCTL_GPROCEN;
-    assert(bar0WriteAllowed(sh, kPp + 4, 4, g | 1u << 3, g));
-    assert(!bar0WriteAllowed(sh, kPp + 4, 4, 0, g));                 // clears GPROCEN
-    assert(!bar0WriteAllowed(sh, kPp + 4, 4, g | HDA::PPCTL_PIE, g)); // sets PIE
+    assert(!bar0WriteAllowed(st, kPp + 4, 4, 0, g));                 // clears GPROCEN
+    assert(!bar0WriteAllowed(st, kPp + 4, 4, g | HDA::PPCTL_PIE, g)); // sets PIE
     assert(!bar0WriteAllowed(st, kPp + 4, 4, g | g, 0));              // sets GPROCEN
     assert(bar0WriteAllowed(st, kPp + 4, 4, g | 1u << 6, g) && bar0WriteAllowed(st, kPp + 4, 4, g | 1u << 15, g));
     assert(bar0WriteAllowed(st, kPp + 4, 4, g, g | 1u << 6 | 1u << 15));
     assert(!bar0WriteAllowed(st, kPp + 4, 4, g | 1u << 5, g) && !bar0WriteAllowed(st, kPp + 4, 4, g, g | 1u << 0));
     // SPBFCCTL: own SPIBE bits only in Strict.
     assert(bar0WriteAllowed(st, kSpb + 4, 4, 1u << 6 | 1u << 15, 0) && !bar0WriteAllowed(st, kSpb + 4, 4, 1u << 7, 0));
-    // EM2: L1SEN only (all policies, K11).
-    assert(bar0WriteAllowed(sh, kEm2, 4, 0xF0, 0xF0 | kEm2L1sen) && !bar0WriteAllowed(sh, kEm2, 4, 0xF1, 0xF0));
+    // EM2: L1SEN only (K11).
+    assert(bar0WriteAllowed(st, kEm2, 4, 0xF0, 0xF0 | kEm2L1sen) && !bar0WriteAllowed(st, kEm2, 4, 0xF1, 0xF0));
     assert(bar0WriteAllowed(st, kEm2, 4, kEm2L1sen, 0) && !bar0WriteAllowed(st, kEm2, 4, 1u << 12, 0));
     // SD CTL in Strict: no IOCE/FEIE/DEIE (K4), own tag or none.
     assert(bar0WriteAllowed(st, 0x140, 4, HDA::SD_CTL_RUN | 7u << 20 | 1u << 18, 0));
     assert(!bar0WriteAllowed(st, 0x140, 4, HDA::SD_CTL_RUN | kSdCtlIntMask, 0));
     for (uint32_t ie : { 0x4u, 0x8u, 0x10u }) assert(!bar0WriteAllowed(st, 0x260, 4, HDA::SD_CTL_RUN | ie, 0));
-    assert(bar0WriteAllowed(sh, 0x260, 4, HDA::SD_CTL_RUN | kSdCtlIntMask, 0));   // Acer loader unchanged
     assert(!bar0WriteAllowed(st, 0x140, 4, 3u << 20, 0) && bar0WriteAllowed(st, 0x260, 4, 9u << 20, 0));
     assert(!bar0WriteAllowed(st, 0x260, 4, 7u << 20, 0));
     assert(bar0WriteAllowed(st, 0x143, 1, 0x1C, 0));                  // STS W1C byte
@@ -253,7 +248,6 @@ void bar0Guard() {
         const uint32_t cur = rng(), val = rng() % 2 ? rng() : cur ^ (1u << (rng() % 32));
         const bool pp = bar0WriteAllowed(st, kPp + 4, 4, val, cur);
         assert(pp == changesOnly(cur, val, (1u << 6) | (1u << 15)));
-        assert(bar0WriteAllowed(sh, kPp + 4, 4, val, cur) == changesOnly(cur, val, kProcenMask));
         assert(bar0WriteAllowed(st, kEm2, 4, val, cur) == changesOnly(cur, val, kEm2L1sen));
         const uint32_t ctl = rng();
         assert(bar0WriteAllowed(st, 0x140, 4, ctl, 0) ==
@@ -264,29 +258,26 @@ void bar0Guard() {
 void pciGuard() {
     for (uint32_t w : { 1u, 2u, 4u })
         for (uint32_t off = 0; off < 0x1000; off += w) {
-            const bool sh = pciWriteAllowed(Policy::Shared, off, w, 0, 0);
             const bool st = pciWriteAllowed(Policy::Strict, off, w, 0, 0);
             assert(!pciWriteAllowed(Policy::ReadOnly, off, w, 0, 0));
             const bool gating = w == 4 && (off == kPciPgctl || off == kPciCgctl);
             assert(st == gating);
-            assert(sh == (gating || (w == 2 && off == kPciDevc)));
         }
     // Command (BME/MEM), Status, PMCSR (any PM capability offset): never.
     for (uint32_t off : { 0x04u, 0x06u, 0x50u, 0x54u, 0x60u, 0x64u, 0x80u, 0x84u })
-        for (Policy p : { Policy::Shared, Policy::Strict, Policy::ReadOnly })
+        for (Policy p : { Policy::Strict, Policy::ReadOnly })
             assert(!pciWriteAllowed(p, off, 2, 0x0006, 0x0006) && !pciWriteAllowed(p, off & ~3u, 4, 0, 0));
-    // K12: DEVC never written on MSI, even as a no-op; Acer may change NSNPEN only.
+    // K12: DEVC never written, even as a no-op.
     assert(!pciWriteAllowed(Policy::Strict, kPciDevc, 2, 0x2800, 0x2800));
     assert(!pciWriteAllowed(Policy::Strict, kPciDevc, 2, 0x2800, 0x2000));
-    assert(pciWriteAllowed(Policy::Shared, kPciDevc, 2, 0x2800, 0x2000));
-    assert(!pciWriteAllowed(Policy::Shared, kPciDevc, 2, 0x2810, 0x2000));
+    assert(!pciWriteAllowed(Policy::Strict, kPciDevc & ~3u, 4, 0x28000000, 0x20000000));
     // Gating bits only (K11).
     assert(pciWriteAllowed(Policy::Strict, kPciCgctl, 4, 0x40, 0x42) && !pciWriteAllowed(Policy::Strict, kPciCgctl, 4, 0x02, 0x42));
     assert(pciWriteAllowed(Policy::Strict, kPciPgctl, 4, 0x04, 0x00) && !pciWriteAllowed(Policy::Strict, kPciPgctl, 4, 0x05, 0x00));
 }
 
 void bar4Guard() {
-    for (Policy p : { Policy::Shared, Policy::Strict }) {
+    for (Policy p : { Policy::Strict }) {
         assert(!bar4WriteAllowed(p, DSP::ADSPIC, 4) && !bar4WriteAllowed(p, DSP::HIPCCTL, 4));
         for (uint32_t off : { DSP::ADSPCS, DSP::HIPCIDR, DSP::HIPCIDA, DSP::HIPCTDR, DSP::HIPCTDA, DSP::MBOX_DOWN })
             assert(bar4WriteAllowed(p, off, 4));

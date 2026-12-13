@@ -129,8 +129,7 @@ int main() {
     const double tpfArm = 24e6 / 48000.0;       // 24 MHz timebase
 
     // --- period = ring ------------------------------------------------------------
-    static_assert(EnhancedAudio::zeroTimeStampPeriod(65536 / 8) == 8192, "MSI/Acer ring: 8192 frames");
-    static_assert(EnhancedAudio::zeroTimeStampPeriod(65536 / 16) == 4096, "legacy 4ch ring: 4096 frames");
+    static_assert(EnhancedAudio::zeroTimeStampPeriod(65536 / 8) == 8192, "MSI ring: 8192 frames");
 
     // --- rejected input / not anchored ---------------------------------------------
     {

@@ -91,22 +91,20 @@ struct Rig {
     bool isIdle() const { return !dma && !dspOn && !dspOwned && !powerHeld; }
 };
 
-enum class Prof { Legacy, Acer, MsiReady, MsiPending, Observer };
-
+// MsiReady: the shipped MSI service. MsiPending: a build without the IPC3
+// script. Observer: a matched board without -tgldmicmsisvc (no service).
+enum class Prof { MsiReady, MsiPending, Observer };
 GateIn gateFor(Prof p) {
     GateIn in {};
     in.serviceMode = p != Prof::Observer;
-    in.alderLake = p != Prof::Legacy;
-    in.acerService = p == Prof::Acer;
-    in.msiService = p == Prof::MsiReady || p == Prof::MsiPending;
-    in.ipc3ScriptAvailable = p == Prof::MsiReady;
+    in.msiService = p != Prof::Observer;
+    in.ipc3ScriptAvailable = p != Prof::MsiPending;
     in.quarantined = false;
     in.controllerReady = true;
     in.observedEnough = true;
     return in;
 }
-bool onDemand(Prof p) { return p == Prof::Acer || p == Prof::MsiReady; }
-
+bool onDemand(Prof p) { return p == Prof::MsiReady; }
 // One driver instance plus its user clients (TGLDmicUserClient::started).
 struct Driver {
     Prof prof;
@@ -184,14 +182,15 @@ bool same(const std::vector<Ev> &a, std::initializer_list<Ev> b) { return a == s
 
 void testMode() {
     using SleepWake::Mode;
-    assert(SleepWake::mode(gateFor(Prof::Legacy)) == Mode::Service);
-    assert(SleepWake::mode(gateFor(Prof::Acer)) == Mode::Service);
     assert(SleepWake::mode(gateFor(Prof::MsiReady)) == Mode::Service);
     assert(SleepWake::mode(gateFor(Prof::MsiPending)) == Mode::PendingIpc3);
     assert(SleepWake::mode(gateFor(Prof::Observer)) == Mode::Inactive);
-    GateIn adlObserver = gateFor(Prof::Acer); adlObserver.acerService = false;
-    assert(SleepWake::mode(adlObserver) == Mode::Inactive);
-    // takes part in sleep/wake. MsiPending stands for a profile without one.
+    GateIn noService = gateFor(Prof::MsiReady); noService.msiService = false;
+    assert(SleepWake::mode(noService) == Mode::Inactive);
+    noService = gateFor(Prof::MsiReady); noService.serviceMode = false;
+    assert(SleepWake::mode(noService) == Mode::Inactive);
+    // The shipped MSI profile has its IPC3 script, so it takes part in
+    // sleep/wake. MsiPending stands for a build without one.
     static_assert(MsiDmic::ipc3ScriptAvailable, "shipped MSI profile carries the IPC3 script");
     GateIn shipped = gateFor(Prof::MsiPending);
     shipped.ipc3ScriptAvailable = MsiDmic::ipc3ScriptAvailable;
@@ -220,7 +219,7 @@ void testInactiveModes() {
 // Sleep while idle: IOKit does not call a child that holds no power. The
 // handler itself, if run, only drops the (absent) hold.
 void testSleepIdle() {
-    for (Prof p : {Prof::Legacy, Prof::Acer, Prof::MsiReady}) {
+    for (Prof p : {Prof::MsiReady}) {
         Driver d(p);
         d.sleep(); d.check();
         assert(d.handlerRuns == 0 && d.rig.ev.empty());
@@ -237,7 +236,7 @@ void testSleepIdle() {
 // Sleep while capturing with 1..N clients: stop capture (refcount ignored),
 // DSP off, hold released, stream invalidated, clients remembered, no restart.
 void testSleepWhileCapturing() {
-    for (Prof p : {Prof::Legacy, Prof::Acer, Prof::MsiReady}) {
+    for (Prof p : {Prof::MsiReady}) {
         const uint32_t maxN = onDemand(p) ? 1 : 8;
         for (uint32_t n = 1; n <= maxN; ++n) {
             Driver d(p, 8);
@@ -264,7 +263,7 @@ void testSleepWhileCapturing() {
 // Wake then the first start boots the DSP again, even if it reads as alive.
 // Wake with no client starts nothing; the old clients' stops touch nothing.
 void testWake() {
-    for (Prof p : {Prof::Legacy, Prof::Acer, Prof::MsiReady}) {
+    for (Prof p : {Prof::MsiReady}) {
         {
             Driver d(p);
             d.start(0);
@@ -288,27 +287,8 @@ void testWake() {
             assert(same(d.rig.ev, {Ev::PowerUp, Ev::FwRunning, Ev::Boot, Ev::Claim, Ev::Pipeline}));
             d.stop(1); d.check();
         }
-        if (!onDemand(p)) {
-            // Legacy: a new client after wake restarts while the old ones are still counted.
-            Driver d(p);
-            d.start(0); d.start(1);
-            d.sleep(); d.wake();
-            d.rig.ev.clear();
-            assert(d.start(2).result == StartResult::Streaming); d.check();
-            assert(same(d.rig.ev, {Ev::PowerUp, Ev::Boot, Ev::Claim, Ev::Pipeline}) && d.clients == 3);
-            d.stop(0); d.stop(1); assert(d.rig.streaming());
-            d.stop(2); d.check(); assert(d.rig.isIdle() && d.rig.tearDowns == 1);
-            // A failed restart with retained clients rolls back (Lifecycle::start).
-            Driver f(p);
-            f.start(0); f.start(1); f.sleep(); f.wake();
-            f.rig.failBoot = true;
-            assert(f.start(2).result == StartResult::BootFailed); f.check();
-            assert(f.clients == 2 && f.rig.isIdle() && f.rig.ev.back() == Ev::AbandonBoot);
-            f.rig.failBoot = false; f.rig.failPipeline = true;
-            assert(f.start(2).result == StartResult::PipelineFailed); f.check();
-            assert(f.clients == 2 && f.rig.isIdle() && f.rig.ev.back() == Ev::Rollback);
-        } else {
-            // On-demand: the old client still owns the service until it stops.
+        {
+            // The old client still owns the service until it stops.
             Driver d(p);
             d.start(0); d.sleep(); d.wake();
             d.rig.ev.clear();
@@ -327,7 +307,7 @@ void testWake() {
 
 // A sleep request that arrives while a start or stop holds the command gate.
 void testSleepDuringStartStop() {
-    for (Prof p : {Prof::Legacy, Prof::Acer, Prof::MsiReady}) {
+    for (Prof p : {Prof::MsiReady}) {
         {
             // During powerUp of the first client: no power held yet, so no
             // callback; the grant never comes; nothing else is touched.
@@ -361,21 +341,12 @@ void testSleepDuringStartStop() {
             assert(d.asleep && d.handlerRuns == 1);
             assert(same(d.rig.ev, {Ev::Finish, Ev::ReleasePower}) && !d.sw.streamInvalidated);
         }
-        if (!onDemand(p)) {
-            // A non-last stop never reaches finish, so it cannot be the call a sleep interrupts.
-            Driver d(p); d.start(0);
-            d.sleep(); d.wake(); d.start(1);   // restarted after wake: clients 2, streaming
-            assert(d.rig.streaming() && d.clients == 2);
-            d.rig.sleepAt = Step::Finish;       // not reached by a non-last stop
-            d.stop(0); d.check(); assert(!d.asleep && d.rig.streaming());
-            d.rig.sleepAt = Step::None;
-        }
     }
 }
 
 // Repeated sleep/wake cycles: one boot per cycle, counters consistent.
 void testRepeatedCycles() {
-    for (Prof p : {Prof::Legacy, Prof::Acer, Prof::MsiReady}) {
+    for (Prof p : {Prof::MsiReady}) {
         Driver d(p);
         const unsigned cycles = 50;
         for (unsigned c = 0; c < cycles; ++c) {
@@ -421,10 +392,10 @@ void testBounds() {
 void testFuzz() {
     uint64_t seed = 0x10C3A5EEDULL;
     auto next = [&seed]() { seed = seed * 6364136223846793005ULL + 1442695040888963407ULL; return (uint32_t)(seed >> 33); };
-    const Prof profs[] = {Prof::Legacy, Prof::Acer, Prof::MsiReady, Prof::MsiPending, Prof::Observer};
+    const Prof profs[] = {Prof::MsiReady, Prof::MsiPending, Prof::Observer};
     unsigned steps = 0, sleepsWhileStreaming = 0, rebootsAfterWake = 0, midCallSleeps = 0;
     for (Prof p : profs) {
-        for (int trial = 0; trial < 400; ++trial) {
+        for (int trial = 0; trial < 1200; ++trial) {
             Driver d(p, 1 + next() % 4);
             for (int step = 0; step < 80; ++step) {
                 d.rig.failPower = next() % 11 == 0;
@@ -460,7 +431,7 @@ void testFuzz() {
             }
         }
     }
-    assert(steps == 5u * 400u * 80u);
+    assert(steps == 3u * 1200u * 80u);
     assert(sleepsWhileStreaming > 1000 && rebootsAfterWake > 1000 && midCallSleeps > 100);
     std::printf("host_sleepwake: fuzz %u steps (%u sleeps while streaming, %u re-boots after a sleep, "
                 "%u sleeps during a start/stop)\n", steps, sleepsWhileStreaming, rebootsAfterWake, midCallSleeps);
@@ -478,7 +449,7 @@ int main() {
     testRepeatedCycles();
     testBounds();
     testFuzz();
-    std::printf("host_sleepwake: all sleep/wake checks passed (modes, idle, 1..8 clients, wake re-boot, "
+    std::printf("host_sleepwake: all sleep/wake checks passed (modes, idle, one client, wake re-boot, "
                 "no-client wake, sleep during start/stop, 50 cycles, quiesce bound, fuzz)\n");
     return 0;
 }

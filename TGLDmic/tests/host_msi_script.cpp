@@ -53,13 +53,6 @@ template <uint32_t N> void hashList(Sha256::Ctx &c, const IpcMsg (&list)[N], uin
         }
 }
 
-template <uint32_t N, uint32_t M> bool sameWords(const IpcMsg (&a)[N], const IpcMsg (&b)[M]) {
-    if (N != M) return false;
-    for (uint32_t i = 0; i < N; ++i)
-        if (a[i].cmd != b[i].cmd || a[i].words != b[i].words || a[i].patch != b[i].patch ||
-            std::memcmp(a[i].data, b[i].data, a[i].words * 4u) != 0) return false;
-    return true;
-}
 
 // Structure: counts, first/last commands, phase contents, digest.
 void testStructure() {
@@ -71,9 +64,6 @@ void testStructure() {
            kMsiScript.stop == MsiDmic::stop && kMsiScript.teardown == MsiDmic::teardown);
     assert(kMsiScript.setupCount == 20 && kMsiScript.startCount == 1 && kMsiScript.stopCount == 2 &&
            kMsiScript.teardownCount == 8 && std::strcmp(kMsiScript.tag, "msi") == 0);
-    // MSI replays its own arrays, never the Acer storage.
-    assert(kMsiScript.setup != AcerDmic::setup && kMsiScript.teardown != AcerDmic::teardown);
-    assert(kAcerScript.setup == AcerDmic::setup);
 
     unsigned patched = 0;
     checkList(MsiDmic::setup, patched); checkList(MsiDmic::start, patched);
@@ -93,8 +83,10 @@ void testStructure() {
     for (uint32_t i = 0; i < 20; ++i) assert(MsiDmic::setup[i].cmd == order[i]);
     for (uint32_t i = 0; i < 8; ++i) assert(MsiDmic::teardown[i].cmd == (i == 7 ? kPipeFree : i % 2 ? kBufferFree : kCompFree));
 
-    // Normalized digest recorded by tools/ipc3_trace_to_profile.py for the trace
-    // (LE words of setup, start, stop, teardown; DMA address zeroed).
+    // Normalized digest recorded when the trace was converted (LE words of
+    // setup, start, stop, teardown; DMA address zeroed). It is also the digest
+    // of the upstream TGLDmic-Enhanced Acer Aspire 5 trace: the words are
+    // identical (same SOF 2.2 image, same v2.2 topology, same kernel-assigned IDs).
     Sha256::Ctx c; Sha256::init(c);
     uint32_t words = 0;
     hashList(c, MsiDmic::setup, words); hashList(c, MsiDmic::start, words);
@@ -103,12 +95,6 @@ void testStructure() {
     assert(words == 416);
     assert(Sha256::equalsHex(d, "50ea7e22e2033c6ddf25bc561972e2497854476281c6b9af63599cf013355527"));
 
-    // Finding of the real trace: word for word the Acer A515 script (same SOF 2.2
-    // image, same v2.2 topology, same kernel-assigned IDs). The HP 4ch script
-    // (IpcReplay.hpp) differs.
-    assert(sameWords(MsiDmic::setup, AcerDmic::setup) && sameWords(MsiDmic::start, AcerDmic::start) &&
-           sameWords(MsiDmic::stop, AcerDmic::stop) && sameWords(MsiDmic::teardown, AcerDmic::teardown));
-    assert(!sameWords(MsiDmic::setup, kIpc_setup));
 }
 
 // Pipeline graph: every CONNECT end, trigger and free refers to an object the
@@ -161,8 +147,6 @@ void testDaiConfig() {
     assert(d[24] == unmuteRampMs);
     assert(d[31] == 0x00010000 && (d[32] & 0xFFFF) == 1);        // pdm[0]: id 0, mic A and mic B enabled
     for (uint32_t i = 33; i < 54; ++i) assert(d[i] == 0);        // no second PDM controller
-    // The HP 4ch reference has num_pdm_active 2 and a pdm[1] entry.
-    assert(ipc_setup_2[21] == 2 && ipc_setup_2[37] == 0x00010001);
     static_assert(MsiDmic::channels == 2, "one stereo PDM controller -> 2 channels");
 }
 
@@ -179,9 +163,8 @@ void testPcmParams() {
     assert(t[19] == 0x00040004);                                    // valid / container bytes 4 / 4
     assert(t[kPcmParamPeriod] == MsiDmic::periodBytes);
 
-    // The MSI profile kind selects MSI geometry (not Acer, not legacy).
-    assert(kind(false, true) == Kind::Msi && kind(true, false) == Kind::Acer && kind(false, false) == Kind::Legacy);
-    const Geometry g = geometry(kind(false, true));
+    // The MSI geometry patches 2 channels into a 64 KiB ring of 16 KiB periods.
+    const Geometry g = kMsi;
     assert(g.channels == MsiDmic::channels && g.frameBytes == MsiDmic::frameBytes &&
            g.ringBytes == MsiDmic::ringBytes && g.periodBytes == MsiDmic::periodBytes && pages(g) == 16);
     for (uint32_t tag = 1; tag <= 15; ++tag) {
@@ -206,16 +189,11 @@ void testPcmParams() {
     assert(!patchPcmParams(buf, m.words, g, 0x1000, 0) && !patchPcmParams(buf, m.words, g, 0x1000, 16));
     assert(!patchPcmParams(buf, kPcmParamPeriod, g, 0x1000, 1) && !patchPcmParams(nullptr, m.words, g, 0x1000, 1));
     assert(std::memcmp(buf, t, m.words * 4) == 0);
-    // The legacy geometry would write 4 channels: MSI must never get it.
-    uint32_t legacy[64] = {};
-    std::memcpy(legacy, t, m.words * 4);
-    assert(patchPcmParams(legacy, m.words, geometry(Kind::Legacy), 0x1000, 1) && (legacy[kPcmParamTagCh] >> 16) == 4);
 }
 
 void testSdFmt() {
     static_assert(sdFmt48k(kFmtBits32, 2) == 0x0041 && sdFmt48k(kFmtBits32, 4) == 0x0043, "AC_FMT 48k/32-bit");
-    assert(geometry(kind(false, true)).hdaFormat == MsiDmic::hdaFormat && MsiDmic::hdaFormat == 0x0041);
-    assert(geometry(kind(true, false)).hdaFormat == 0x0041 && geometry(kind(false, false)).hdaFormat == 0x0043);
+    assert(kMsi.hdaFormat == MsiDmic::hdaFormat && MsiDmic::hdaFormat == 0x0041);
     const uint16_t f = MsiDmic::hdaFormat;
     assert(((f >> 14) & 1) == 0 && ((f >> 11) & 7) == 0 && ((f >> 8) & 7) == 0);   // 48 kHz, x1, /1
     assert(((f >> 4) & 7) == 4 && (f & 0xF) + 1 == MsiDmic::channels);              // 32-bit, 2 channels
@@ -257,8 +235,8 @@ void testGate() {
     constexpr DmicServiceScript kNoScript = {"none", nullptr, 0, nullptr, 0, nullptr, 0, nullptr, 0,
                                              "s", "st", "sp", "f", "t"};
     static_assert(!kNoScript.available(), "no arrays: not available");
-    const Lifecycle::GateIn shipped {true, true, false, true, MsiDmic::ipc3ScriptAvailable, false, true, true};
-    const Lifecycle::GateIn noScript {true, true, false, true, kNoScript.available(), false, true, true};
+    const Lifecycle::GateIn shipped {true, true, MsiDmic::ipc3ScriptAvailable, false, true, true};
+    const Lifecycle::GateIn noScript {true, true, kNoScript.available(), false, true, true};
     assert(Lifecycle::startGate(shipped, 0) == Gate::Proceed && Lifecycle::startGate(shipped, 1) == Gate::Busy);
     assert(SleepWake::mode(shipped) == SleepWake::Mode::Service);
     assert(Lifecycle::startGate(noScript, 0) == Gate::PendingIpc3 && Lifecycle::startGate(noScript, 1) == Gate::PendingIpc3);

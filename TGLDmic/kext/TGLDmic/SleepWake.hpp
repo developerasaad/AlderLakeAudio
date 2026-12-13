@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Asaad Khan.
 // All rights reserved.
 // Part of AlderLakeAudio. See LICENSE and NOTICE at the repository root.
-// Pure, hardware-free sleep/wake transitions for every TGLDmic profile (legacy
+// Pure, hardware-free sleep/wake transitions for the TGLDmic MSI service.
 //
 // How the kext reaches this code (Capture.cpp, TGLDmic.cpp):
 //   * TGLDmic is an IOPM child of the HDA driver object (AppleHDAController on
@@ -31,18 +31,17 @@
 namespace SleepWake {
 
 // --- Which configurations take part ----------------------------------------
-// Inactive: no CoreAudio service (MSI read-only observer, PCI-only observer,
-//   boot-only experiments). Never joins the power tree, so it gets no callback.
+// Inactive: no CoreAudio service (MSI read-only observer, PCI-only observer).
+//   Never joins the power tree, so it gets no callback.
+// PendingIpc3: the MSI service in a build without its IPC3 script. It never
 //   powers the DSP or holds power. Sleep and wake leave it untouched.
-// Service: Acer service, MSI service with the script, legacy service.
+// Service: the MSI service with the script.
 enum class Mode : uint8_t { Inactive, PendingIpc3, Service };
-
 constexpr Mode mode(const Lifecycle::GateIn &in) {
-    return (!in.serviceMode || (in.alderLake && !in.acerService && !in.msiService)) ? Mode::Inactive
-         : (in.msiService && !Lifecycle::msiStartAllowed(in.ipc3ScriptAvailable)) ? Mode::PendingIpc3
+    return (!in.serviceMode || !in.msiService) ? Mode::Inactive
+         : !Lifecycle::msiStartAllowed(in.ipc3ScriptAvailable) ? Mode::PendingIpc3
          : Mode::Service;
 }
-
 // --- Sleep state kept by the kext (TGLDmic::sleepState) ---------------------
 struct State {
     bool firmwareLost {false};       // the next start must boot the DSP again

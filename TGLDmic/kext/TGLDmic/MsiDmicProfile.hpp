@@ -5,29 +5,29 @@
 // the trace in TGLDmic-Enhanced AcerDmicProfile.hpp (BSD-3-Clause, Copyright
 // (c) 2026, Konstantinos (labrouss) and TGLDmic contributors); see NOTICE.
 // MSI Modern 14 C12MO (board MS-14J1): Intel Alder Lake-P cAVS 2.5 DSP, PDM DMIC.
-// profile and its gate stay byte-for-byte unchanged; this is the MSI profile that
-// sits beside it. The canonical hardware-identity predicate is tools/msi_gate.py
-// (is_msi / is_msi_full); the C++ gate lives in EnhancedChecks.hpp
-// (msiBootCandidate / msiNhltEp0Match / msiProfileCandidate) and MUST agree with it.
+// The hardware gate that selects this profile is in EnhancedChecks.hpp
+// (msiBootCandidate / msiNhltEp0Match) and NhltCheck.hpp.
 //
-// Verified identity (evidence/ep0/ep0-summary.md, firmware/manifest.json,
-// requirements.md): controller 8086:51C8, subsystem 1462:13FE
+// Verified identity: controller 8086:51C8, subsystem 1462:13FE
 // (configRead32(0x2C) == 0x13FE1462), NHLT EP0 PDM capture endpoint device
 // 0xAE20 / ssid 0x13FE1462, one format of 2ch / 48000 Hz / 16-bit (valid 16),
 // block align 4, channel mask 0x3; SOF firmware sof-adl.ri (2.2.0-57864,
 // 525056 B).
 //
-// Sources of the values below (evidence/dmic-params.md):
-//   * PDM endpoint format and firmware identity: NHLT EP0, firmware/manifest.json.
-//     EP0 blob and sof-hda-generic-2ch.tplg, then confirmed by the real trace.
-//     real trace; see the "IPC3 message script" section). The driver patches the
-//     host DMA fields of STREAM_PCM_PARAMS at runtime (CaptureProfile.hpp).
+// Sources of the values below:
+//   * PDM endpoint format and firmware identity: the NHLT EP0 endpoint and the
+//     pinned firmware image.
+//   * Stream geometry and DAI parameters: derived from the EP0 blob and
+//     sof-hda-generic-2ch.tplg, then confirmed by the Linux trace.
+//   * IPC3 message script: the Linux trace (see the "IPC3 message script"
+//     section). The driver patches the host DMA fields of STREAM_PCM_PARAMS at
+//     runtime (CaptureProfile.hpp).
 #pragma once
 #include <stdint.h>
 #include "IpcReplay.hpp"   // IpcMsg, kPatch*, kPcmParam* word indices
 namespace MsiDmic {
 
-// --- PDM endpoint format (verified: evidence/ep0/ep0-summary.md) ------------
+// --- PDM endpoint format (NHLT EP0) ------------------------------------------
 constexpr uint32_t channels = 2;        // EP0 format: 2 channels
 constexpr uint32_t rate = 48000;        // EP0 format: 48000 Hz
 constexpr uint32_t bitsPerSample = 16;  // EP0 format: 16-bit (valid 16)
@@ -46,17 +46,17 @@ constexpr uint32_t channelMask = 0x3;   // EP0 format: dwChannelMask (FL|FR)
 // HDA stream format word (SD_FMT) for 48 kHz / 32-bit / 2ch, per the HDA spec
 // stream format layout (Linux include/sound/hda_verbs.h AC_FMT_*): BASE bit 14
 // = 0 (48 kHz), MULT 13:11 = 000, DIV 10:8 = 000, BITS 6:4 = 100 (32-bit,
-// AC_FMT_BITS_32), CHAN 3:0 = channels - 1 = 1. So 0x0041 (== AcerDmic::hdaFormat).
+// AC_FMT_BITS_32), CHAN 3:0 = channels - 1 = 1. So 0x0041.
 constexpr uint16_t hdaFormat = 0x0041;        // 32-bit / 2ch / 48 kHz (S32_LE host)
 constexpr uint32_t hostFrameFormatS32 = 1;    // host container is S32_LE (not raw 16-bit)
 constexpr uint32_t frameBytes = 8;            // 2ch * 4 bytes (S32_LE)
 constexpr uint32_t periodBytes = 16384;       // host DMA period (trace host_period_bytes)
 constexpr uint32_t ringBytes = 65536;         // host DMA ring = 4 * periodBytes (trace buffer size)
 
-// --- Firmware identity (verified: firmware/manifest.json) -------------------
-// the firmware SHA-256 integrity check off THIS profile's pinned hash/size
-// (not a global constant). Same image the board ran under Linux: the trace's
-// RUN-BEGIN line and data/firmware-hashes.txt show 294e5a51... MATCH.
+// --- Firmware identity (pinned image) ----------------------------------------
+// The firmware SHA-256 integrity check keys off this profile's pinned hash and
+// size. Same image the board ran under Linux: the trace's RUN-BEGIN line shows
+// 294e5a51... MATCH.
 constexpr const char *firmwareName = "sof-adl.ri";
 constexpr uint32_t firmwareBytes = 525056;      // pinned size (manifest "size")
 constexpr const char *firmwareSha256 =          // pinned SHA-256 (manifest "sha256")
@@ -68,7 +68,7 @@ constexpr const char *firmwareSha256 =          // pinned SHA-256 (manifest "sha
 constexpr uint32_t firmwareAbi = (3u << 24) | (22u << 12) | 1u;   // 0x03016001
 static_assert(firmwareAbi == 0x03016001, "SOF ABI 3:22:1");
 
-// --- NHLT EP0 match identity (verified: evidence/ep0/ep0-summary.md) --------
+// --- NHLT EP0 match identity ------------------------------------------------
 // The gate (EnhancedChecks.hpp msiNhltEp0Match) requires the ACPI NHLT to carry
 // a PDM capture endpoint with exactly this identity. Kept here so the profile is
 // the single place the MSI EP0 identity is written down for the driver.
@@ -78,8 +78,7 @@ constexpr uint16_t nhltDeviceId = 0xAE20;   // MSI EP0 PDM device id
 constexpr uint32_t nhltSubsystemId = 0x13FE1462; // EP0 ssid
 constexpr uint8_t  nhltDirection = 1;       // capture
 // SHA-256 of the MSI NHLT captured on Linux (/sys/firmware/acpi/tables/NHLT,
-// evidence/msi-hackintosh-diagnostics-20261211-2144/04-acpi/NHLT.bin, 3918
-// bytes). Reported in the registry (NhltSha256MatchesLinuxCapture), NOT a gate
+// 3918 bytes; tests/fixtures/msi-nhlt.bin). Reported in the registry (NhltSha256MatchesLinuxCapture), NOT a gate
 // factor: a firmware update may change the table bytes.
 constexpr uint32_t nhltLinuxBytes = 3918;
 constexpr const char *nhltLinuxSha256 =
@@ -93,7 +92,7 @@ constexpr uint32_t pciSubsystem = 0x13FE1462;
 
 // --- DMIC DAI parameters ----------------------------------------------------
 // From the sof-hda-generic-2ch.tplg DMIC DAI vendor tokens and the NHLT EP0 PDM
-// blob (tools/parse_pdm_config.py, evidence/dmic-params.md). The trace's
+// blob. The trace's
 // DAI_CONFIG (msg2 below) carries exactly the IPC3 values: tests/host_msi_script.cpp
 // checks each one against the words of msg2.
 namespace Dai {
@@ -122,9 +121,10 @@ constexpr uint32_t firBLengthTaps    = 233;      // FIR_B active length
 // --- Board-specific PDM DAI image (authoritative, referenced not copied) ----
 // The 3048-byte MSI PDM format-config blob is the board's DMIC hardware image
 // (PDM control registers + FIR coefficient RAM). It is NOT hand-copied into the
-// kext; it is pinned by SHA-256 of the extracted evidence file and interpreted
-// by tools/parse_pdm_config.py. The IPC3 path below does not use it: with IPC3
-// the firmware computes the PDM/FIR setup from DAI_CONFIG itself.
+// kext; it is pinned by the SHA-256 of the blob extracted from the NHLT during
+// the hardware analysis (the extracted file is not part of this repository).
+// The IPC3 path below does not use it: with IPC3 the firmware computes the
+// PDM/FIR setup from DAI_CONFIG itself.
 constexpr const char *pdmDaiBlobFile   = "evidence/ep0/ep0-format-config.bin";
 constexpr uint32_t    pdmDaiBlobBytes  = 3048;
 constexpr const char *pdmDaiBlobSha256 =
@@ -134,12 +134,13 @@ constexpr const char *ep0CapsBlobSha256 =
 constexpr const char *topologySha256 =   // sof-hda-generic-2ch.tplg v2.2 (the file the trace loaded)
     "ef15886d14c5f5047b6f26f1ebd88f9b193de904ff3ea16eddb2bc937216c559";
 
-// Captured by tools/linux/capture-msi-sof-ipc.sh on this MSI under Debian 13
-// (kernel 6.12.118+deb13-amd64, ipc_type=0 / IPC3, sof_debug=0xa00), run
+// IPC3 message script. Captured with the maintainer's Linux capture script (not
+// part of this repository) on this MSI under Debian 13 (kernel
+// 6.12.118+deb13-amd64, ipc_type=0 / IPC3, sof_debug=0xa00), run
 // msi-sof-ipc-20261213-023214 (tarball SHA-256
-// 072018dd4637620004c0d5c17f009fbd6be35a598211cc35d5432705e5939f09), converted by
-// tools/ipc3_trace_to_profile.py (rc 0, no warnings, no skipped messages):
-//   source data/ipc-trace.txt SHA-256
+// 072018dd4637620004c0d5c17f009fbd6be35a598211cc35d5432705e5939f09), and
+// converted to these arrays (rc 0, no warnings, no skipped messages):
+//   source ipc-trace.txt SHA-256
 //     421c22726783c9623517d18a08ab93a8b613dce22493a14c5a75d855d8fb5165
 //   session pcm6 capture (hw:sofhdadsp,6, S32_LE 2ch 48k), trace lines 472-698,
 //   1 normalized cycle, 31 messages
@@ -155,10 +156,9 @@ constexpr const char *topologySha256 =   // sof-hda-generic-2ch.tplg v2.2 (the f
 // were loaded; v2.2 has 71 widgets / 6 PCMs, v2.2.1 has 76 / 7 (its extra
 // deep-buffer pipeline 31: PCM31P, PGA31.0, BUF31.0/1, "HDA Analog Deep Buffer").
 //
-// The 31 messages are word-for-word identical to AcerDmicProfile.hpp (same
-// normalized SHA-256): same SOF 2.2 image, same v2.2 sof-hda-generic-2ch
-// topology, same kernel-assigned IDs. They are kept as MSI's own arrays so the
-// MSI service never depends on the Acer profile.
+// The 31 messages are word-for-word identical to the upstream TGLDmic-Enhanced
+// Acer Aspire 5 trace (same normalized SHA-256): same SOF 2.2 image, same v2.2
+// sof-hda-generic-2ch topology, same kernel-assigned IDs.
 //
 // Pipeline 10 (comp 0x39, sched 0x38): DMIC0.IN DAI 0x38 -> BUF 0x37 -> EQIIR10.0
 // 0x34 (highpass) -> BUF 0x36 -> Dmic0 volume 0x33 -> BUF 0x35 -> PCM6C host 0x32.

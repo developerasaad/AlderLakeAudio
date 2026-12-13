@@ -2,25 +2,31 @@
 // TGLDmic contributors. BSD-3-Clause; see TGLDmic/LICENSE.
 // Modifications: Copyright (c) 2026 Asaad Khan. All rights reserved.
 // See LICENSE and NOTICE at the repository root.
-// TGLDmic.driver - Core Audio AudioServerPlugIn exposing the Tiger Lake DSP internal DMIC.
+// TGLDmic.driver - Core Audio AudioServerPlugIn exposing the Alder Lake DSP internal DMIC of the
+// MSI Modern 14 C12MO.
 //
 // Data path: TGLDmic.kext runs the SOF DSP pipeline; the DSP DMAs S32_LE 48 kHz frames into a
-// 64 KB ring (2ch / 8-byte frames for the Acer and MSI profiles, 4ch / 16 bytes on the legacy path).
+// 64 KB ring (2ch / 8-byte frames).
 // This plug-in maps that ring read-only through TGLDmicUserClient, polls the DMA write position,
 // derives zero time stamps from it (so Core Audio follows the DSP clock) and copies frames to a
 // 2ch S32 physical stream (ch0 = left, ch1 = right) with a software input gain. Core Audio converts
 // that to the Float32 virtual format its clients use.
 //
+// Publication: the device exists only while the driver reports a capture-ready profile
 // (EnhancedAudio::publishDecision). Its format comes from the getInfo reply, its UID is a fixed
 // per-profile string (EnhancedAudio::deviceUID), and it is a plain built-in input device, so the
 // macOS microphone permission applies to every client.
 //
+// Volume and mute: the input volume and mute controls are applied here, in ReadInput,
 // as one effective gain (EnhancedAudio::planGain) published to the IO thread through a lock-free
 // atomic. The setters run on coreaudiod's property threads and persist the values through the
 // host storage, so they survive a coreaudiod restart. EnhancedAudio::kDspGainControl marks the
+// hook for a DSP gain component, which the kext does not offer.
 //
+// Zero time stamps: EnhancedAudio::DmaClock (DmaClock.hpp) turns the kernel's DMA
 // position reports into one stamp per ring, so the device clock follows the DSP's DMA.
 //
+// Interface guard: before opening a TGLDmic service the HAL
 // reads its "TGLDmicInterface" registry property. A missing property, a version other than
 // kTGLDmicInterfaceVersion, no profile, a firmware failure or pending-IPC3 is a terminal refusal
 // for that service (EnhancedAudio::ServiceGuard, VersionGuard.hpp): no device, one log line with
@@ -47,16 +53,18 @@
 #include "VersionGuard.hpp"
 #include "../kext/TGLDmic/LogLimit.hpp"
 
-// compiled with, as a plain string, so scripts/build-hal.sh and the installer can read it from the
-// built plug-in (strings) and compare it with the kext's value without loading either.
+// Build stamp: the kTGLDmicInterfaceVersion this binary was compiled with, as a plain string, so
+// the installer's checks can read it from the built plug-in (strings) and compare it with the
+// kext's value without loading either.
 #define TGLDMIC_STAMP_STR2(x) #x
 #define TGLDMIC_STAMP_STR(x) TGLDMIC_STAMP_STR2(x)
 __attribute__((used)) static const char kTGLDmicHALInterfaceStamp[] =
     "TGLDmicHALInterfaceVersion=" TGLDMIC_STAMP_STR(kTGLDmicInterfaceVersion);
 
 #define kPlugIn_BundleID   "com.labrouss.TGLDmic.driver"
-// Microphone" is the macOS term for a laptop's own mic and "(TGLDmic)" separates it from the
-// AppleHDA analog inputs. The UID and model UID are per profile: EnhancedAudio::deviceUID.
+// Upstream device name: "Internal Microphone" is the macOS term for a laptop's own mic and
+// "(TGLDmic)" separates it from the AppleHDA analog inputs. The UID and model UID are
+// EnhancedAudio::deviceUID / deviceModelUID.
 #define kDevice_Name       "Internal Microphone (TGLDmic)"
 #define kDevice_Manufacturer "TGLDmic"
 
@@ -75,7 +83,7 @@ static constexpr UInt32 kInternalMicSource = 0x696d6963u;
 static const AudioObjectPropertyElement kElementMain = 0;   // kAudioObjectPropertyElementMain (macOS 12 SDK name)
 static const Float64 kSampleRate = 48000.0;              // ticks/frame base; must equal the published rate
 static const UInt32 kChannels = EnhancedAudio::kDeviceChannels;
-static UInt32 gRingFrames = 4096, gSourceChannels = 4, gFrameBytes = 16;
+static UInt32 gRingFrames = 8192, gSourceChannels = 2, gFrameBytes = 8;   // from getInfo at publication
 static const UInt32 kSafetyOffset = 256;
 static const UInt32 kLatency = 48;                       // ~1 ms DSP period
 using EnhancedAudio::kVolumeMinDB;
@@ -142,7 +150,6 @@ static bool published() { return gPublished.load(std::memory_order_acquire); }
 static pthread_mutex_t gStateMutex = PTHREAD_MUTEX_INITIALIZER;   // plug-in reference count
 static AudioServerPlugInHostRef gHost = nullptr;
 static UInt32 gRefCount = 0;
-static int gChannelMode = 0;                             // 0: ch0/1, 1: ch2/3, 2: 4ch blend
 
 // (property threads only). The getters read the atomics. The IO thread reads only gHalGain, the
 // effective gain from EnhancedAudio::planGain (0 when muted): one lock-free atomic load per buffer,
@@ -163,7 +170,7 @@ static std::atomic<bool> gDeviceRunning { false };
 
 // kernel connection
 static io_connect_t gConn = IO_OBJECT_NULL;
-static const int32_t *gRing = nullptr;                    // S32_LE x 4ch interleaved
+static const int32_t *gRing = nullptr;                    // S32_LE x 2ch interleaved
 static mach_vm_size_t gRingSize = 0;
 
 // Time base. gTicksPerFrame is set once in Initialize. gClock (under gIOMutex) turns the DMA
@@ -389,11 +396,12 @@ static bool objectExists(AudioObjectID obj) {
 }
 
 // CoreAudio strings for EnhancedAudio::deviceUID / deviceModelUID (CFSTR needs literals).
-static CFStringRef cfDeviceUID(uint64_t profile) {
-    return profile == kTGLDmicProfileMsi ? CFSTR(kTGLDmicDeviceUIDMsi) : CFSTR(kTGLDmicDeviceUIDUpstream);
+// Only reached while the device is published, which requires the MSI profile.
+static CFStringRef cfDeviceUID(uint64_t) {
+    return CFSTR(kTGLDmicDeviceUIDMsi);
 }
-static CFStringRef cfDeviceModelUID(uint64_t profile) {
-    return profile == kTGLDmicProfileMsi ? CFSTR(kTGLDmicDeviceModelUIDMsi) : CFSTR(kTGLDmicDeviceModelUIDUpstream);
+static CFStringRef cfDeviceModelUID(uint64_t) {
+    return CFSTR(kTGLDmicDeviceModelUIDMsi);
 }
 
 static void notifyDeviceListChanged() {
@@ -885,7 +893,7 @@ static OSStatus GetPropertyDataImpl(AudioServerPlugInDriverRef inDriver, AudioOb
             return 0;
         }
         case kAudioDevicePropertyIsHidden: NEED(sizeof(UInt32)); *u32 = 0; return 0;
-        case kAudioDevicePropertyZeroTimeStampPeriod:   // one ring: 8192 frames (MSI, Acer), 4096 (legacy)
+        case kAudioDevicePropertyZeroTimeStampPeriod:   // one ring: 8192 frames
             NEED(sizeof(UInt32)); *u32 = EnhancedAudio::zeroTimeStampPeriod(gFormat.ringFrames); return 0;
         case kAudioDevicePropertyPreferredChannelsForStereo: NEED(2 * sizeof(UInt32)); u32[0] = 1; u32[1] = 2; return 0;
         case kAudioDevicePropertyPreferredChannelLayout: {
@@ -1080,14 +1088,6 @@ static OSStatus StartIO(AudioServerPlugInDriverRef inDriver, AudioObjectID inDev
     OSStatus r = kAudioHardwareNoError;
     pthread_mutex_lock(&gIOMutex);
     if (gIORunning == 0) {
-        CFPropertyListRef pref = CFPreferencesCopyAppValue(CFSTR("ChannelMode"), CFSTR("com.labrouss.TGLDmic"));
-        if (pref) {
-            if (CFGetTypeID(pref) == CFNumberGetTypeID()) {
-                int val = 0;
-                if (CFNumberGetValue((CFNumberRef)pref, kCFNumberIntType, &val)) gChannelMode = val;
-            }
-            CFRelease(pref);
-        }
         if (!openKernel()) r = kAudioHardwareNotRunningError;
         else {
             kern_return_t kr = IOConnectCallScalarMethod(gConn, kTGLDmicMethodStart, nullptr, 0, nullptr, nullptr);
@@ -1113,8 +1113,8 @@ static OSStatus StartIO(AudioServerPlugInDriverRef inDriver, AudioObjectID inDev
     const UInt64 seed = gClock.seed();
     pthread_mutex_unlock(&gIOMutex);
     if (r == kAudioHardwareNoError)
-        LOG_TEXT("TGLDmic: IO started (%llu clients, channelMode %d, time stamp seed %llu, period %u frames)", clients,
-                 gChannelMode, seed, EnhancedAudio::zeroTimeStampPeriod(gRingFrames));
+        LOG_TEXT("TGLDmic: IO started (%llu clients, time stamp seed %llu, period %u frames)", clients,
+                 seed, EnhancedAudio::zeroTimeStampPeriod(gRingFrames));
     return r;
 }
 
@@ -1192,7 +1192,7 @@ static OSStatus DoIOOperation(AudioServerPlugInDriverRef inDriver, AudioObjectID
     }
     for (UInt32 i = 0; i < frames; i++) {
         const int32_t *f = ring + ((t + i) % gRingFrames) * gSourceChannels;
-        EnhancedAudio::stereoS32(f, gSourceChannels, gChannelMode, g, out + kChannels * i);
+        EnhancedAudio::stereoS32(f, g, out + kChannels * i);
     }
     pthread_mutex_unlock(&gIOMutex);
     return kAudioHardwareNoError;

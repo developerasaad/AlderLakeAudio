@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Asaad Khan.
 // All rights reserved.
 // Part of AlderLakeAudio. See LICENSE and NOTICE at the repository root.
-// Pure, hardware-free failure isolation for every TGLDmic profile (legacy
-// 9.9, 12.3.
+// Pure, hardware-free failure isolation for the TGLDmic MSI service.
 //
 // What this header fixes in place, so that a failed DMIC bring-up leaves the
 // controller as AppleHDA had it:
@@ -218,7 +217,7 @@ struct Unwound {
 //   bool stopCapture()       bounded: IPC trigger-stop, stop/reset, PCM_FREE + teardown, releaseBits. false = stuck
 //   bool stopLoader()        bounded: RUN clear wait, releaseClaim. false = stuck
 //   DspOff dspOff()          core 0 stalled, reset, SPA cleared, CPA polled (and DEVC handed back)
-//   void restoreGating()     gatingRestore (and DEVC on the Shared policy)
+//   void restoreGating()     gatingRestore
 //   void releaseCaptureDma(), void releaseLoaderDma()
 //   void releasePower()      drop the IOPM request: AppleHDAController may idle again
 // Order: descriptors first (DMA must stop before the DSP and before memory is
