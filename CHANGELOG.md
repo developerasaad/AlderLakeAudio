@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.2
+
+- TGLDmic matches only the Alder Lake controller `8086:51C8`. The Acer Aspire 5, Tiger Lake and Comet Lake code paths, their firmware symbols, boot arguments and diagnostic modes are removed. The MSI capture service, its hardware gates and the kext-to-HAL interface are unchanged.
+- The TGLDmic HAL plug-in accepts only the MSI 2-channel ring and publishes only the MSI device.
+- AppleALC no longer builds the unused AppleALCU variant. The AppleALC kext code is unchanged.
+- The TGLDmic C++ host tests run in every build.
+- Copyright headers and `NOTICE` record the origin of each file: upstream code keeps its BSD-3-Clause license, and project-added files are covered by `LICENSE`.
+
 ## 0.1.1
 
 First public release.

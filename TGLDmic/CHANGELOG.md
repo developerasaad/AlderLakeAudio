@@ -2,7 +2,7 @@
 
 Changes to TGLDmic within AlderLakeAudio. The release history of the whole project is in [../CHANGELOG.md](../CHANGELOG.md).
 
-## Unreleased
+## AlderLakeAudio 0.1.2
 
 - The kext matches only the Alder Lake controller `8086:51C8`. Before, it matched eight Intel controllers.
 - Removed the Acer Aspire 5 profile, the Tiger Lake and Comet Lake paths, their firmware symbols, boot arguments and diagnostic capture modes, and the access-guard policy only they used.

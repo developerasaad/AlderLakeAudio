@@ -15,6 +15,8 @@ Other codecs, layouts and macOS versions that the upstream project supports are 
 
 AppleHDA keeps control of speaker and headphone switching. Lilu is required and must load before AppleALC.
 
+The AppleALC source code is unchanged from upstream. Its controller, codec, vendor and digital-audio handling work as one patching mechanism and are kept as they are; only the resources, the AppleALCU variant and unused files are removed. `ALCUserClient` and `alc-verb` provide the read-only verb access AudioService uses.
+
 ## Use
 
 Install the kext through OpenCore as described in [Docs/Installation.md](../Docs/Installation.md). Set `layout-id` to `200` on the HD Audio controller. The build is described in [Docs/Building.md](../Docs/Building.md).
