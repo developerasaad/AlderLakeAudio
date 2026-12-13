@@ -18,9 +18,9 @@ function checkSystemVersion() {
     return true;
 }
     ]]></script>
-    <welcome file="Welcome.html"/>
-    <license file="License.rtf"/>
-    <conclusion file="Conclusion.html"/>
+    <welcome file="Welcome.rtf" mime-type="text/rtf"/>
+    <license file="License.rtf" mime-type="text/rtf"/>
+    <conclusion file="Conclusion.rtf" mime-type="text/rtf"/>
     <choices-outline>
         <line choice="com.asaadkhan.alderlakeaudio"/>
     </choices-outline>

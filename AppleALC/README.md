@@ -1,27 +1,27 @@
-AppleALC
-========
+# AppleALC
 
-[![Build Status](https://github.com/acidanthera/AppleALC/actions/workflows/main.yml/badge.svg?branch=master)](https://github.com/acidanthera/AppleALC/actions) [![Scan Status](https://scan.coverity.com/projects/16166/badge.svg?flat=1)](https://scan.coverity.com/projects/16166)
+This directory contains the AppleALC kernel extension used by AlderLakeAudio. It is derived from [acidanthera/AppleALC](https://github.com/acidanthera/AppleALC) and keeps the AppleALC name and bundle identifier (`as.vit9696.AppleALC`).
 
-An open source kernel extension enabling native macOS HD audio for not officially supported codecs without any filesystem modifications. AppleALCU can be used for systems with digital-only audio.
+## Scope
 
-English (Current)  
-[简体中文](https://github.com/acidanthera/AppleALC/blob/master/README_CN.md)  
+AppleALC patches AppleHDA at run time so that macOS drives the codec natively. This version is reduced to one configuration:
 
-#### Features
-- Digital and analog audio support starting from the OS installation
-- Recovery HD/macOS Installer audio support
-- Automated codec detection
-- Unsupported audio controller enabling (internal and external)
-- Arbitrary kext patching
-- Custom platform/layout injection
-- Works with SIP / El Capitan+
-- Currently compatible with 10.4-26*
+- Intel Alder Lake PCH-P HD Audio controller, `8086:51C8`, subsystem `1462:13FE`
+- Realtek ALC256, `10EC:0256`, subsystem `1462:13FE`
+- layout `200`, with its platform resource and pin configuration
+- macOS Sequoia on x86_64
 
-\* _NOTE_: macOS 26 dropped AppleHDA.kext in DP2. AppleALC functioning on macOS 26 may require additional actions if AppleHDA.kext is necessary.
+Other codecs, layouts and macOS versions that the upstream project supports are not included and are not supported here. Do not install this kext next to another AppleALC build.
 
-#### Credits
-- [Apple](https://www.apple.com) for macOS  
+AppleHDA keeps control of speaker and headphone switching. Lilu is required and must load before AppleALC.
+
+## Use
+
+Install the kext through OpenCore as described in [Docs/Installation.md](../Docs/Installation.md). Set `layout-id` to `200` on the HD Audio controller. The build is described in [Docs/Building.md](../Docs/Building.md).
+
+## Upstream credits
+
+- [Apple](https://www.apple.com) for macOS
 - [Onyx The Black Cat](https://github.com/gdbinit/onyx-the-black-cat) by [fG!](https://reverse.put.as) for the base of the kernel patcher
 - [capstone](https://github.com/aquynh/capstone) by [Nguyen Anh Quynh](https://github.com/aquynh) for the disassembler module
 - [toleda](https://github.com/toleda), [Mirone](https://github.com/Mirone) and certain others for audio patches and layouts
@@ -31,16 +31,6 @@ English (Current)
 - [vit9696](https://github.com/vit9696) for writing the software and maintaining it
 - [Andrey1970AppleLife](https://github.com/Andrey1970AppleLife), [vandroiy2013](https://github.com/vandroiy2013) for maintaining the codec database
 
-#### Installation
-The minimal instruction is available on the [wiki](https://github.com/acidanthera/AppleALC/wiki).  
-The prebuilt binaries are available on [releases](https://github.com/acidanthera/AppleALC/releases) page.
+## License
 
-#### Contribution
-To support more audio codecs in the binary packages you are asked to submit your configurations. Please read the [wiki](https://github.com/acidanthera/AppleALC/wiki) for more details. For the contributors with programming skills the headers are filled with AppleDOC comments.
-
-#### Support and discussion
-[InsanelyMac topic](http://www.insanelymac.com/forum/topic/311293-applealc-—-dynamic-applehda-patching/) in English  
-[AppleLife topic](https://applelife.ru/threads/applealc-dinamicheskij-patching-applehda.1171672/) in Russian
-
-#### Donations
-Writing and supporting code is fun but it takes time. If you want to thank the author for his work consider contributing, bugreporting, or providing the support to other users.
+AppleALC is licensed under the BSD 3-Clause license in `LICENSE.txt`. Copyright (c) 2016-2017, vit9696.

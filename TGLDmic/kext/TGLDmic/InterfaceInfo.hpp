@@ -36,7 +36,7 @@ struct Inputs {
     Family family;
     bool msiCandidate;
     bool msiCaptureReady;
-    bool adlBootOnly;           // Acer A515-57 experimental profile selected
+    bool adlBootOnly;           // firmware-boot-only mode selected; never a capture profile
     bool adlService;            // Acer on-demand CoreAudio service (-tgldmicadlsvc)
     uint32_t fwIntegrity;       // FwIntegrity
 };

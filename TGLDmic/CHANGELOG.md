@@ -1,16 +1,9 @@
 # Changelog
 
-## v1.0.0 — Acer Aspire 5 A515-57 final project release (2026-11-29)
+Changes to TGLDmic within AlderLakeAudio. The release history of the whole project is in [../CHANGELOG.md](../CHANGELOG.md).
 
-Final distribution of hardware-validated RC2 kernel 0.5.2 + RC3 HAL 0.5.3, with no changes to the capture code. Exact Acer PCI/subsystem profile, pinned Intel SOF firmware, stereo IPC3 DMA, on-demand DSP, CoreAudio input, gain/mute, native imic source, manual Siri and Dictation. Bilingual documentation, complete ZIP, checksums, installer and removal/rollback. P2 crackle, missing hands-free Siri setting, untested sleep/wake and other models remain limitations.
+## Kernel extension 0.5.2, HAL plug-in 0.5.3
 
-### RC3
-Native input-source selector, model name, CoreAudio property inspection. Physical verification: built-in input, clean voice recording, manual Siri, Dictation, speakers; eight capture generations observed without quarantine at collection.
-
-### RC2
-Continuous on-demand stereo PCM capture and HAL integration. Physical verification: voice, input meter, gain, mute, speakers, repeated pipeline boot and teardown. P2 failure reported.
-
-### RC1
-Physical PCI profile, pinned SOF 2.2, ABI gate, Linux-derived IPC3 setup, two-channel DMA. Hardware report: FW_READY, 31 successful IPCs and 396136 stereo frames, power-down and gating restored.
-
-Earlier upstream history is retained in Git.
+- Restricted to the Alder Lake controller `8086:51C8`, subsystem `1462:13FE`, with a two-channel PDM microphone.
+- Embeds the pinned Intel-signed `sof-adl.ri` firmware (Sound Open Firmware 2.2.0-57864) and checks its SHA-256 before use.
+- The earlier upstream history is in Git.

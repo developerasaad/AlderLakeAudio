@@ -66,7 +66,7 @@ private:
 
     PlatformFamily platformFamily {kPlatformUnknown};
     uint32_t pciId {0};
-    bool adlBootOnly {false}; // explicit experimental ROM test, never a capture profile
+    bool adlBootOnly {false}; // firmware-boot-only mode, never a capture profile
     bool msiCandidate {false};
     bool msiNhltMatch {false};
     bool matchMsiProfile();
