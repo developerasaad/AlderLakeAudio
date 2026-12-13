@@ -6,14 +6,10 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Create the version tag and publish the validated release.
+        description: Publish the VERSION from the selected main-branch revision.
         required: true
         default: false
         type: boolean
-      version:
-        description: Release version to publish; must match VERSION when publish is enabled.
-        required: false
-        type: string
   pull_request:
     branches: [main]
   push:
@@ -23,17 +19,16 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: alderlakeaudio-build-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
-
 jobs:
   build:
     runs-on: macos-15-intel
+    concurrency:
+      group: alderlakeaudio-build-${{ github.event_name }}-${{ github.ref }}
+      cancel-in-progress: true
     outputs:
-      publish: ${{ steps.release-input.outputs.publish }}
-      version: ${{ steps.release-input.outputs.version }}
-      source_sha: ${{ steps.release-input.outputs.source_sha }}
+      publish: ${{ steps.release-signal.outputs.publish }}
+      version: ${{ steps.release-signal.outputs.version }}
+      source_sha: ${{ steps.release-signal.outputs.source_sha }}
     steps:
       - name: Check out source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -41,24 +36,37 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.sha }}
 
-      - name: Validate release input and source revision
-        id: release-input
+      - name: Determine release eligibility
+        id: release-signal
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          MANUAL_PUBLISH: ${{ inputs.publish }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          BEFORE_SHA: ${{ github.event.before }}
         shell: bash
         run: |
           set -euo pipefail
           version=$(tr -d '\n' < VERSION)
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           source_sha=$(git rev-parse HEAD)
-          git fetch --no-tags origin main
-          git merge-base --is-ancestor "$source_sha" origin/main
-
           publish=false
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.publish }}" == "true" ]]; then
-            [[ "${{ inputs.version }}" == "$version" ]]
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && "$MANUAL_PUBLISH" == "true" ]]; then
             publish=true
-          elif [[ "${{ github.ref_type }}" == "tag" ]]; then
-            [[ "${GITHUB_REF_NAME}" == "v${version}" ]]
+          elif [[ "$EVENT_NAME" == "push" && "$REF_TYPE" == "tag" ]]; then
+            [[ "$REF_NAME" == "v${version}" ]]
             publish=true
+          elif [[ "$EVENT_NAME" == "push" && "$REF_NAME" == "main" && "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            if git cat-file -e "$BEFORE_SHA:VERSION" 2>/dev/null; then
+              previous=$(git show "$BEFORE_SHA:VERSION" | tr -d '\n')
+              [[ "$previous" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+              if [[ "$previous" != "$version" ]]; then
+                highest=$(printf '%s\n%s\n' "$previous" "$version" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)
+                [[ "$highest" == "$version" ]]
+                publish=true
+              fi
+            fi
           fi
 
           {
@@ -126,39 +134,89 @@ jobs:
           name: AlderLakeAudio-release
           path: release
 
+      - name: Validate release metadata
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          SOURCE_SHA: ${{ needs.build.outputs.source_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(tr -d '\n' < VERSION)" == "$VERSION" ]]
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]]
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$SOURCE_SHA" origin/main
+          archive="release/AlderLakeAudio-${VERSION}-Sequoia-x86_64.zip"
+          checksum="${archive}.sha256"
+          [[ -f "$archive" && -f "$checksum" ]]
+          (cd release && shasum -a 256 -c "AlderLakeAudio-${VERSION}-Sequoia-x86_64.zip.sha256")
+
+          workspace=$(mktemp -d)
+          unzip -q "$archive" -d "$workspace"
+          contents="$workspace/AlderLakeAudio-${VERSION}-Sequoia-x86_64"
+          python3 - "$contents" "$VERSION" "$SOURCE_SHA" <<'PY'
+          import json
+          import pathlib
+          import sys
+          contents = pathlib.Path(sys.argv[1])
+          version = sys.argv[2]
+          source_sha = sys.argv[3]
+          manifest = json.loads((contents / "RELEASE-MANIFEST.json").read_text())
+          assert manifest["version"] == version
+          assert manifest["sourceCommit"] == source_sha
+          assert (contents / "AlderLakeAudio.pkg").is_file()
+          assert not (contents / "Uninstall-AlderLakeAudio.pkg").exists()
+          PY
+
       - name: Create tag and publish release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
           SOURCE_SHA: ${{ needs.build.outputs.source_sha }}
+          REPOSITORY: ${{ github.repository }}
         shell: bash
         run: |
           set -euo pipefail
           tag="v${VERSION}"
           archive="release/AlderLakeAudio-${VERSION}-Sequoia-x86_64.zip"
           checksum="${archive}.sha256"
-          [[ "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]]
-          git fetch --tags origin main
-          git merge-base --is-ancestor "$SOURCE_SHA" origin/main
-          (cd release && shasum -a 256 -c "AlderLakeAudio-${VERSION}-Sequoia-x86_64.zip.sha256")
+          asset_name="AlderLakeAudio-${VERSION}-Sequoia-x86_64.zip"
+          checksum_name="${asset_name}.sha256"
 
-          if gh release view "$tag" >/dev/null 2>&1; then
-            echo "A release already exists for $tag" >&2
+          published=$(gh release view "$tag" --json isDraft --jq '.isDraft == false' 2>/dev/null || true)
+          if [[ "$published" == "true" ]]; then
+            echo "Release $tag is already published; refusing to overwrite it." >&2
             exit 1
           fi
+          draft=false
+          if [[ "$published" == "false" ]]; then
+            draft=true
+          fi
 
-          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+          if remote_tag=$(git ls-remote origin "refs/tags/$tag" | awk '{print $1}'); [[ -n "$remote_tag" ]]; then
+            git fetch --no-tags origin "refs/tags/$tag:refs/tags/$tag"
             [[ "$(git rev-list -n1 "$tag")" == "$SOURCE_SHA" ]] || {
               echo "Existing tag $tag points at a different commit" >&2
               exit 1
             }
           else
+            git config user.name 'Asaad Khan'
+            git config user.email 'developer.asaad@gmail.com'
             git tag -a "$tag" "$SOURCE_SHA" -m "AlderLakeAudio $VERSION"
             git push origin "refs/tags/$tag"
           fi
 
-          gh release create "$tag" "$archive" "$checksum" --draft \
-            --title "AlderLakeAudio $VERSION" \
-            --notes "AlderLakeAudio $VERSION\n\nSee Installation.md in the release archive. GitHub-hosted build validation does not replace physical audio validation."
+          if [[ "$draft" == true ]]; then
+            gh release upload "$tag" "$archive" "$checksum" --clobber
+          else
+            gh release create "$tag" "$archive" "$checksum" --draft \
+              --title "AlderLakeAudio $VERSION" \
+              --notes "AlderLakeAudio $VERSION\n\nSee Installation.md in the release archive. GitHub-hosted build validation does not replace physical audio validation."
+          fi
+
           test "$(gh release view "$tag" --json assets --jq '.assets | length')" -eq 2
+          asset_digest=$(gh release view "$tag" --json assets | jq -r --arg name "$asset_name" '.assets[] | select(.name == $name) | .digest')
+          checksum_digest=$(gh release view "$tag" --json assets | jq -r --arg name "$checksum_name" '.assets[] | select(.name == $name) | .digest')
+          [[ "$asset_digest" == "sha256:$(shasum -a 256 "$archive" | awk '{print $1}')" ]]
+          [[ "$checksum_digest" == "sha256:$(shasum -a 256 "$checksum" | awk '{print $1}')" ]]
           gh release edit "$tag" --draft=false
