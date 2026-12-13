@@ -2,11 +2,9 @@
 // Copyright (c) 2026, TGLDmic contributors.
 // Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
 // Scatter-gather description of a DMA buffer for the HDA stream descriptors
-// (task 8.6 hardware fix). Pure, <stdint.h>/<stddef.h> only: compiles in the
 // kernel and on the host (tests/host_dma_sg.cpp, tests/host_lifecycle.cpp).
 //
 // Why: every on-demand capture session ends with the DSP powered down
-// (Req 8.4), so every start boots the firmware again. The base allocated the
 // 512 KiB firmware buffer physically contiguous below 4 GB
 // (kIOMemoryPhysicallyContiguous -> kmem_alloc_contig, 128 pages under PFN
 // 0xFFFFF). On the MSI, after some uptime, the kernel logged

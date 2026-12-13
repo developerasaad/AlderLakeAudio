@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2026, TGLDmic contributors.
 // Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
-// Host check for the DMIC_HAL zero time stamps (task 9.2, Requirement 8.7).
 // Drives EnhancedAudio::DmaClock (hal/DmaClock.hpp) with simulated kernel
 // position reports: a DMA running at nominal 48 kHz times (1 + offset), DPIB
 // quantized to 48-frame DSP chunks, an 8192-frame ring (65536 B / 8 B frames)

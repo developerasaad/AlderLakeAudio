@@ -1,24 +1,10 @@
-//
-//  MSIGate.swift
-//  JackAgentCore
-//
-//  MSI hardware activation gate — a Swift port of `tools/msi_gate.py` (the
-//  authoritative reference for the MSI activation predicate; task 5.4/5.5,
-//  design "Hard hardware gates"). The jack agent refuses to send ANY codec
-//  verb (it sends only allowlisted GET verbs, GetVerbAllowlist.swift) unless
-//  `isMSIFull` matches the exact MSI identity read from hardware
-//  (Requirements 4.10, 7.1).
-//
-//  Pure and total: no I/O. The hardware identity read lives in the JackAgent
-//  executable (Identity.swift); this file only decides.
-//
-//  Validates: Requirements 4.10, 7.1 (shared gate, mirrors msi_gate.py).
-//
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
 
 import Foundation
 
-// MARK: - Core PCI 4-tuple (the Property 4 gate). Values verified from the
-// live machine (requirements.md) and identical to msi_gate.py's constants.
+// Exact PCI and codec identity required before AudioService sends any HDA verb.
+// The public MSI-prefixed constants are retained for source compatibility.
 
 public let MSI_PCI_VENDOR: UInt32 = 0x8086         // Intel
 public let MSI_PCI_DEVICE: UInt32 = 0x51C8         // Alder Lake PCH-P HD Audio
@@ -53,15 +39,13 @@ public let MSI_IDENTITY = PciIdentity(vendor: MSI_PCI_VENDOR,
                                       subsysVendor: MSI_SUBSYS_VENDOR,
                                       subsysDevice: MSI_SUBSYS_DEVICE)
 
-/// Property 4 gate: true iff all four PCI fields equal the MSI 4-tuple.
-/// Any single-field change makes it false. Mirrors `msi_gate.is_msi`.
+/// Returns true only when the complete supported PCI identity matches.
 public func isMSI(_ identity: PciIdentity) -> Bool {
     return identity == MSI_IDENTITY
 }
 
-/// Full MSI predicate: `isMSI(pci)` AND the Realtek ALC256 codec id, the codec
-/// subsystem, and the selected AppleALC layout id all match exactly. Mirrors
-/// `msi_gate.is_msi_full` and Requirement 4.10's full predicate.
+/// Full supported-hardware predicate: exact PCI identity, Realtek ALC256
+/// codec identity and subsystem, and layout 200.
 public func isMSIFull(_ pci: PciIdentity,
                       codecVendorDevice: UInt32,
                       codecSubsystem: UInt32,

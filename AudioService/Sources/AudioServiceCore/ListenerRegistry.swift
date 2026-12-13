@@ -1,23 +1,7 @@
-//
-//  ListenerRegistry.swift
-//  JackAgentCore
-//
-//  Book-keeping for CoreAudio property listeners (task 13.2, Requirement
-//  12.5). Every listener the jack agent and the routing coordinator add goes
-//  through one registry, which keeps the token the backend needs to remove it
-//  (for CoreAudio: the identical listener block, because
-//  AudioObjectRemovePropertyListenerBlock removes only that block). So
-//  removeAll() at stop removes every listener that was added, a re-add of the
-//  same object and address replaces the old listener instead of stacking a
-//  second one, and a failed add leaves nothing to remove.
-//
-//  Pure: the CoreAudio calls live in a backend (CoreAudioListenerBackend in
-//  each executable). ListenerRegistryTests drives it with a counting fake.
-//
-//  Validates: Requirement 12.5.
-//
-import Foundation
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
 
+import Foundation
 /// A CoreAudio property address as plain numbers (selector, scope, element),
 /// so the registry needs no CoreAudio import.
 public struct PropertyAddress: Hashable {
@@ -87,7 +71,6 @@ public final class ListenerRegistry {
         for key in Array(live.keys) where key.object == object { remove(key) }
     }
 
-    /// Remove every registration (stop, Req 12.5).
     public func removeAll() {
         for key in Array(live.keys) { remove(key) }
     }

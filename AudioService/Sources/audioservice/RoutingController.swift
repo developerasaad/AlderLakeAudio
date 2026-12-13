@@ -1,61 +1,11 @@
-//
-//  Coordinator.swift
-//  MSIRoutingCoordinator
-//
-//  Wires the event sources to the pure reducer (RoutingCore.coordinatorAction,
-//  the input part of reduceRoute, the Swift mirror of tools/routing.py) and
-//  issues its default-INPUT changes.
-//
-//  Input only (task 11.7 rework, owner direction): output is native
-//  AppleHDA/macOS, including the fallback when an external output
-//  disappears. The coordinator never reads, sets or listens to the default
-//  output or the default system output. The reducer's output rules are kept
-//  for the Requirement 10 tests and vectors, and their result is dropped by
-//  coordinatorAction. An unresolved output is not a failure.
-//
-//  Event sources, and the jackChanged flag each one passes to the reducer:
-//
-//    Jack_State notification (com.msi.jackagent.jackstate)
-//        true iff the state differs from the last one processed (10.15)
-//    CoreAudio property notification on the system object (default input,
-//    device list, coreaudiod restart)
-//        false: only a missing default input is repaired (10.7), a manual
-//        choice of a local input is kept (10.8), and the coordinator's own
-//        changes come back as no-ops
-//    start (login, via launchd) and wake
-//        true: the table is applied to the physical jack state (12.1, 12.2)
-//
-//  Events are coalesced into one evaluation per main-queue turn, so a burst of
-//  CoreAudio notifications costs one snapshot (12.8). There is no polling.
-//
-//  Pending targets (task 13.1, RoutingCore/Pending.swift, the mirror of
-//  tools/routing_pending.py): a transition records the input target that was
-//  not published yet. A later CoreAudio notification (normally the
-//  device-list change that publishes it) applies it as if jackChanged were
-//  still true, unless a Manual_Selection changed the default input since the
-//  transition or the deadline passed (start 15 s, wake 5 s, jack 3 s; a jack
-//  transition in the start or wake window keeps that window). The
-//  coordinator's own changes come back as property notifications; the "own"
-//  UID in the Watch keeps them from counting as manual.
-//
-//  Timers, all one-shot and bounded (evidence/lifecycle-timing.md):
-//    * retries after a transition with a pending target (10.14): at most 5,
-//      at 0.5 s steps, all within 3 s;
-//    * one deadline timer per transition with a pending target: drops what is
-//      left and records the failure (12.3);
-//    * one start-window report 15 s after start: logs once which input roles
-//      or the Jack_State payload are still missing (12.3).
-//
-//  Validates: Requirements 10.2-10.4 / 10.6-10.8 (input direction),
-//  10.11-10.15, 12.1-12.5, 12.8. Output (10.1-10.4, 10.7, 10.9 for output) is
-//  native AppleHDA/macOS: an owner-directed divergence, see
-//  evidence/routing-model.md.
-//
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
+
 import Foundation
 import CoreAudio
 import AudioServiceCore
-import AudioServiceCore
 
+/// Coordinates one authoritative jack state with CoreAudio default-input routing.
 final class RoutingController {
     private let ca = CoreAudioSystem()
     private var tracker = JackChangeTracker()
@@ -80,7 +30,6 @@ final class RoutingController {
     private var deadlineItem: DispatchWorkItem?
     private var windowItem: DispatchWorkItem?
     /// Set by stop(): no evaluation, timer or notification acts after it, so
-    /// nothing queued before a SIGTERM sets a default afterwards (task 13.2).
     private var stopped = false
 
     /// One monotonic clock for the pending model and its timers.
@@ -98,7 +47,6 @@ final class RoutingController {
         lifecycle(.start)
     }
 
-    /// Release every listener, observer and timer (Req 12.5). Idempotent.
     func stop() {
         guard !stopped else { return }
         stopped = true
@@ -173,7 +121,7 @@ final class RoutingController {
                              "; output not managed (native AppleHDA/macOS)")
         }
         // The default output and system output are not read: the input
-        // decision does not use them (tools/routing.py, coordinator_action).
+        // The input routing decision does not depend on output defaults.
         return RouteInputs(jack: jackState, defaultOutput: nil,
                            defaultInput: snap.defaultInput, defaultSysout: nil,
                            available: snap.available, local: resolved.devices,
@@ -200,7 +148,7 @@ final class RoutingController {
         }
     }
 
-    /// A Jack_State transition, start or wake (tools/routing_pending.begin).
+    /// Apply a physical state transition, startup state, or wake state.
     private func transition(_ k: TransitionKind, _ x: RouteInputs, now: Int, reason: String) {
         let step = beginPending(prev: session, x, kind: k, nowMs: now)
         log(step.notes, x)
@@ -227,7 +175,7 @@ final class RoutingController {
         scheduleDeadline(atMs: deadline)
     }
 
-    /// A CoreAudio notification or a timed retry (tools/routing_pending.observe).
+    /// Re-evaluate a pending route after a CoreAudio notification or bounded retry.
     private func observe(_ s: PendingSession, _ x: RouteInputs, now: Int, reason: String) {
         let step = observePending(s, x, nowMs: now)
         if step.session.inp.manual && !s.inp.manual {
@@ -270,7 +218,6 @@ final class RoutingController {
         }
     }
 
-    // MARK: - Bounded timers (Req 10.14, 12.3)
 
     private func scheduleRetry(attempt: Int, planStart: DispatchTime, generation: Int) {
         guard let delay = RetryPolicy.delay(forAttempt: attempt) else { return }

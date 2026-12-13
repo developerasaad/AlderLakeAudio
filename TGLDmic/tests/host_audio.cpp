@@ -25,7 +25,6 @@ int main() {
     stereo(quad,4,2,1,o); assert(o[0]==.25f && o[1]==-.25f);
     stereo(dual,2,0,4,o); assert(o[0]==1.f && o[1]==-1.f);
 
-    // --- input volume / mute mapping (task 9.2, Requirements 8.5, 8.6) ----------
     // Range 0..+36 dB, default +12 dB, scalar linear in dB.
     assert(kVolumeMinDB == 0.f && kVolumeMaxDB == 36.f && kVolumeDefaultDB == 12.f);
     assert(dbToScalar(0.f) == 0.f && dbToScalar(36.f) == 1.f && std::fabs(dbToScalar(12.f) - 1.f / 3.f) < 1e-6f);
@@ -39,7 +38,7 @@ int main() {
     assert(restoredVolumeDb(true, INFINITY) == kVolumeDefaultDB && restoredVolumeDb(true, 99.f) == 36.f);
     assert(restoredVolumeDb(true, -5.f) == 0.f && restoredVolumeDb(true, 20.f) == 20.f);
     // HAL path (no DSP gain control): mute -> gain 0, else 10^(dB/20).
-    static_assert(!kDspGainControl, "DSP gain waits for the MSI IPC3 script (task 13.3)");
+    static_assert(!kDspGainControl, "DSP gain waits for the MSI IPC3 script");
     GainPlan p = planGain(12.f, false, kDspGainControl);
     assert(!p.dsp && std::fabs(p.halGain - 3.98107170553497) < 1e-12);
     p = planGain(12.f, true, kDspGainControl);

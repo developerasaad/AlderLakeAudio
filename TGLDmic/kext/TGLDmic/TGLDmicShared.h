@@ -8,7 +8,6 @@
 // reply through the named constants below. Neither side hard-codes an offset or
 // repeats the version literal. Plain C (also included by hal/tgldmic-probe.c).
 //
-// How the HAL reads the driver version (Requirement 8.10):
 //   1. Before opening the user client, from the registry property
 //      kTGLDmicInterfaceProperty that the kext publishes on its service. This
 //      works for every kext version, including one whose getInfo layout differs.
@@ -17,7 +16,6 @@
 //      layout change getInfo alone cannot tell the HAL which version it found.)
 //   2. From getInfo scalarOutput[kTGLDmicInfoVersion], together with the fields.
 // Both must equal the kTGLDmicInterfaceVersion the HAL was compiled with. On a
-// difference the HAL refuses the driver; task 9.3 turns that into "publish no
 // device, log the mismatch once".
 #pragma once
 
@@ -40,11 +38,9 @@ enum {
     kTGLDmicStateStreaming = 1u << 1,
     kTGLDmicStateService   = 1u << 2,
     // Informational: the service is up but capture bring-up is pending the MSI
-    // live-trace IPC3 script (task 13.3). No DSP/HDA write occurs in this state.
     // Added in interface version 2 (with the getInfo profile/caps fields); the
     // same condition is reported as kTGLDmicCapPendingIpc3 in the caps word.
     kTGLDmicStatePending   = 1u << 3,
-    // The driver is in a reported failure state (task 10.4, Requirement 12.3):
     // the last bring-up failed (DSP boot, pipeline, power request) and stays
     // failed until the next explicit client start, or a DMA was quarantined /
     // the MSI access guard refused a write, which stays failed until reboot.
@@ -85,7 +81,7 @@ enum {
 // (only the MSI profile runs the SHA-256 check; Acer and legacy report neither).
 enum {
     kTGLDmicCapCaptureReady = 1u << 0,   // the profile's capture script is wired: a client start can capture
-    kTGLDmicCapPendingIpc3  = 1u << 1,   // MSI matched but the IPC3 script is pending (task 13.3): starts are refused
+    kTGLDmicCapPendingIpc3  = 1u << 1,
     kTGLDmicCapFirmwareOk   = 1u << 2,   // last firmware load: SHA-256 matched the profile-pinned hash
     kTGLDmicCapFirmwareFail = 1u << 3,   // last firmware load: integrity check failed, DSP boot refused
 };
@@ -107,6 +103,4 @@ enum {
 //       (MSI 2ch/8). The version is per build, not per profile: a matching
 //       version is compatible for both the Acer and the MSI profile. Any
 //       difference means a mixed install (old HAL + new kext or the reverse)
-//       and the HAL refuses the driver (Requirement 8.10, task 9.3).
-//   3 - Failure isolation (task 10.4). Added state bit kTGLDmicStateFailed.
 //       The getInfo layout (8 scalars) and every other field are unchanged.

@@ -1,14 +1,6 @@
-//
-//  ListenerRegistryTests.swift
-//  JackAgentCoreTests
-//
-//  Task 13.2: every CoreAudio listener the agents add is removed again.
-//  A counting fake stands in for CoreAudio; it records every add and remove
-//  and which registrations are live, so register/unregister pairs can be
-//  counted for the jack agent's and the coordinator's call patterns.
-//
-//  Validates: Requirement 12.5.
-//
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
+
 import XCTest
 @testable import AudioServiceCore
 

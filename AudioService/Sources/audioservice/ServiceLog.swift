@@ -4,7 +4,6 @@
 import Foundation
 import os
 import AudioServiceCore
-
 /// Shared, bounded logging for the single AudioService lifecycle.
 final class Log {
     static let shared = Log()

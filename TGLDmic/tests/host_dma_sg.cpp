@@ -2,7 +2,6 @@
 // Copyright (c) 2026, TGLDmic contributors.
 // Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
 // Host test for the scatter-gather BDL and page-table builder (DmaSg.hpp,
-// task 8.6 hardware fix): the code loader's firmware BDL and the capture
 // ring's BDL and SOF page table, built from page segments below 4 GB as Linux
 // v6.12 does (hda-loader.c hda_cl_prepare: SNDRV_DMA_TYPE_DEV_SG;
 // hda-stream.c hda_setup_bdle; sof-utils.c snd_sof_create_page_table).

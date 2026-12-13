@@ -21,7 +21,7 @@ private:
     TGLDmic *owner {nullptr};
     task_t task {nullptr};
     bool started {false};
-    bool counted {false};           // counted in owner->openClients (task 13.2)
+    bool counted {false};
     bool trustedAudioClient {false};
     void leaveOwner();              // stop if started, then count out; once per client
 

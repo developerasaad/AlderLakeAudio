@@ -2,7 +2,6 @@
 // Copyright (c) 2026, TGLDmic contributors.
 // Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
 // MSI Modern 14 C12MO (board MS-14J1): Intel Alder Lake-P cAVS 2.5 DSP, PDM DMIC.
-// Sibling of AcerDmicProfile.hpp (task 8.3, Requirements 7.1, 7.2, 7.9). The Acer
 // profile and its gate stay byte-for-byte unchanged; this is the MSI profile that
 // sits beside it. The canonical hardware-identity predicate is tools/msi_gate.py
 // (is_msi / is_msi_full); the C++ gate lives in EnhancedChecks.hpp
@@ -17,9 +16,7 @@
 //
 // Sources of the values below (evidence/dmic-params.md):
 //   * PDM endpoint format and firmware identity: NHLT EP0, firmware/manifest.json.
-//   * Stream geometry, DAI parameters: derived offline in task 8.5 from the NHLT
 //     EP0 blob and sof-hda-generic-2ch.tplg, then confirmed by the real trace.
-//   * IPC3 message script: the owner's Linux SOF capture on this MSI (task 8.5,
 //     real trace; see the "IPC3 message script" section). The driver patches the
 //     host DMA fields of STREAM_PCM_PARAMS at runtime (CaptureProfile.hpp).
 #pragma once
@@ -54,7 +51,6 @@ constexpr uint32_t periodBytes = 16384;       // host DMA period (trace host_per
 constexpr uint32_t ringBytes = 65536;         // host DMA ring = 4 * periodBytes (trace buffer size)
 
 // --- Firmware identity (verified: firmware/manifest.json) -------------------
-// sof-adl.ri, SOF 2.2.0-57864, Intel-signed, loaded UNMODIFIED. Task 8.4 keys
 // the firmware SHA-256 integrity check off THIS profile's pinned hash/size
 // (not a global constant). Same image the board ran under Linux: the trace's
 // RUN-BEGIN line and data/firmware-hashes.txt show 294e5a51... MATCH.
@@ -135,7 +131,6 @@ constexpr const char *ep0CapsBlobSha256 =
 constexpr const char *topologySha256 =   // sof-hda-generic-2ch.tplg v2.2 (the file the trace loaded)
     "ef15886d14c5f5047b6f26f1ebd88f9b193de904ff3ea16eddb2bc937216c559";
 
-// --- IPC3 message script (task 8.5, real MSI trace) ---------------------------
 // Captured by tools/linux/capture-msi-sof-ipc.sh on this MSI under Debian 13
 // (kernel 6.12.118+deb13-amd64, ipc_type=0 / IPC3, sof_debug=0xa00), run
 // msi-sof-ipc-20261213-023214 (tarball SHA-256

@@ -3,7 +3,6 @@
 
 import Foundation
 import AudioServiceCore
-
 /// Owns the complete userspace lifecycle: one jack observer, one routing
 /// controller, one power notifier, and direct in-process state transfer.
 final class AudioService {

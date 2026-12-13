@@ -9,7 +9,7 @@ The following commits replay the locally developed changes from those baselines 
 original author and author-date metadata. The source snapshots do not claim authorship
 of upstream code. Full upstream copyright notices and licences are retained.
 
-- MSIJackAgent and MSIRoutingCoordinator were supplied without Git metadata. Their
-  current source snapshots and repository-local notices are imported in the following
-  commit. No historical authorship or dates are asserted beyond the preserved file
-  notices and provenance documentation.
+- The pre-consolidation user-space routing source snapshots were supplied without
+  Git metadata. Their repository-local notices were imported before AudioService
+  consolidation. No historical authorship or dates are asserted beyond the
+  preserved provenance documentation.

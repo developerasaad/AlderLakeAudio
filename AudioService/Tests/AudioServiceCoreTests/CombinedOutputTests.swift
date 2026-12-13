@@ -1,10 +1,5 @@
-//
-//  CombinedOutputTests.swift
-//  JackAgentCoreTests
-//
-//  Identification of the Option A combined AppleHDA output (layout 200 @
-//  eb0697d) by stable identity, and the native-presence cross-check.
-//
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
 
 import XCTest
 @testable import AudioServiceCore

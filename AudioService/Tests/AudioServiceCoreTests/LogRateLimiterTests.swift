@@ -1,12 +1,6 @@
-//
-//  LogRateLimiterTests.swift
-//  JackAgentCoreTests
-//
-//  Task 13.2: the agents' log rate limit. An identical line is written at
-//  most once per 60 s; a line with new text at once; the table stays bounded.
-//
-//  Validates: Requirements 12.4, 12.5.
-//
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
+
 import XCTest
 @testable import AudioServiceCore
 

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2026, TGLDmic contributors.
 // Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
-// HAL IO-session resource balance against a fake kernel (task 13.2,
-// Requirements 8.11, 12.5). The real StartIO / StopIO / openKernel /
 // closeKernel code of hal/TGLDmicDriver.cpp runs unchanged; the IOKit calls it
 // makes are redirected by the macros below to a counting fake of the TGLDmic
 // user client. After 50 StartIO/StopIO cycles (one and two clients, and every

@@ -1,12 +1,6 @@
-//
-//  GetVerbAllowlistTests.swift
-//  JackAgentCoreTests
-//
-//  The agent's verb conduit sends only GET_PIN_SENSE (0xF09),
-//  GET_PIN_WIDGET_CONTROL (0xF07) and GET_CONFIGURATION_DEFAULT (0xF1C) with
-//  payload 0, and refuses every other command BEFORE the transport (the
-//  IOConnectCallScalarMethod call) runs. Mirrors test_classifier_observational.py.
-//
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
+
 import XCTest
 @testable import AudioServiceCore
 

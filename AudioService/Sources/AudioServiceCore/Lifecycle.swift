@@ -1,31 +1,7 @@
-//
-//  Lifecycle.swift
-//  JackAgentCore
-//
-//  Boot, login and wake bounds of the jack agent (task 13.1, revised for the
-//  observational agent in task 6.6). Pure constants, so the bounds are
-//  unit-tested and the worst-case sums in evidence/lifecycle-timing.md come
-//  from the numbers the agent uses.
-//
-//  * Verb client open at login: AppleALC publishes ALCUserClientProvider
-//    during boot, but a LaunchAgent can start before it is matched. The agent
-//    tries at fixed offsets from its start and gives up after the last one:
-//    a reported failure state, logged once, then a clean exit that launchd
-//    does not restart (KeepAlive SuccessfulExit=false).
-//  * Boot and wake are triggers for the read-only classification
-//    (Observational.swift): settle 300 ms, read 0x21 and 0x19, at most one
-//    0x19 re-check 700 ms later; <= 3 reads, <= 1000 ms. A failed read gives
-//    Unknown and one logged failure; the next trigger reads again. There is
-//    no other retry and no probe write.
-//  * Wake: the trigger fires wakeSettleMs after kIOMessageSystemHasPoweredOn,
-//    so AppleHDA has re-initialised the codec first.
-//
-//  No schedule here is unbounded: every one is a finite list or a constant.
-//
-//  Validates: Requirements 12.1, 12.2, 12.3, 5.3, 5.7, 5.8.
-//
-import Foundation
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
 
+import Foundation
 public enum LifecycleTiming {
     /// Verb-client open attempts, ms after agent start: 6 attempts, the last
     /// 8 s after start (the open deadline).

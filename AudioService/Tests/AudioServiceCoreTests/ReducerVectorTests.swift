@@ -1,16 +1,6 @@
-//
-//  ReducerVectorTests.swift
-//  RoutingCoreTests
-//
-//  Equivalence with the Python reference reducer: for every vector in
-//  Fixtures/routing-vectors.json (written by tools/gen_routing_vectors.py from
-//  tools/routing.py), the Swift reduceRoute and unavailableTargets return what
-//  the Python model returned. tools/tests/test_routing_vectors.py checks that
-//  the fixture is current, so the two implementations cannot drift apart.
-//
-//  The idempotence check (design Property 10, Req 10.15) is repeated on the
-//  same vectors for the Swift side.
-//
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
+
 import XCTest
 @testable import AudioServiceCore
 @testable import AudioServiceCore
@@ -87,7 +77,6 @@ final class ReducerVectorTests: XCTestCase {
         XCTAssertTrue(combined.contains { $0.expect.setInput != nil })
     }
 
-    /// Input-only coordinator (task 11.7 rework): on every vector the
     /// coordinator issues only reduceRoute's setInput, and that result is the
     /// same with no default output / system output and with an unresolved
     /// output role. Mirrors tools/tests/test_routing_vectors.py.

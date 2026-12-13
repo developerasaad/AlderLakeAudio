@@ -1,18 +1,9 @@
-//
-//  PowerNotifier.swift
-//  MSIJackAgent
-//
-//  Wake handling without AppKit (Req 5.8). Registers for system power
-//  notifications via IORegisterForSystemPower and calls back on wake so the
-//  agent can reclassify the current plug from pin sense (read-only; the
-//  agent writes no codec state). Sleep notifications are acknowledged
-//  immediately (the agent holds no resources that must be torn down first).
-//
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
 
 import Foundation
 import IOKit
 import IOKit.pwr_mgt
-
 // The kIOMessage* values are C macros (iokit_common_msg) that do not import
 // into Swift. Define them from the documented formula:
 //   iokit_common_msg(x) = sys_iokit(0xE0000000) | sub_iokit_common(0) | x
@@ -53,7 +44,6 @@ final class PowerNotifier {
         case kMsgCanSystemSleep:
             IOAllowPowerChange(rootPort, Int(bitPattern: msgArg))
         case kMsgSystemWillSleep:
-            // Cancel a wake check that has not run yet (task 13.1), then allow
             // sleep immediately; the agent holds no DMA/stream to tear down.
             // The message argument is the notification id to acknowledge.
             onSleep?()
@@ -66,7 +56,6 @@ final class PowerNotifier {
         }
     }
 
-    /// Release the power notification (Req 12.5): run-loop source, the
     /// registration, the root-domain connection and the notification port.
     func stop() {
         if let notifier = notifier {
@@ -80,7 +69,6 @@ final class PowerNotifier {
             IONotificationPortDestroy(notifier)
             self.notifier = nil
         }
-        // Task 13.2 (Req 12.5): idempotent; a second stop or a later start
         // finds nothing registered.
         rootPort = 0
         notifierObject = 0

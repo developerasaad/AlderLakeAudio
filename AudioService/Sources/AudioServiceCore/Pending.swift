@@ -1,54 +1,14 @@
-//
-//  Pending.swift
-//  RoutingCore
-//
-//  Swift mirror of tools/routing_pending.py (task 13.1, input-only since the
-//  task 11.7 rework): the pending input target after a transition, and
-//  Manual_Selection detection with echo suppression.
-//  Tests/RoutingCoreTests/PendingVectorTests.swift replays every scenario the
-//  Python model wrote to Fixtures/pending-vectors.json.
-//
-//  Input only (owner direction): output is native AppleHDA/macOS. Every
-//  action is a CoordinatorAction (setInput only); there is no output watch
-//  and no pending output, so an unresolved or missing output is neither
-//  retried nor recorded as a failure.
-//
-//  A transition (beginPending: Jack_State change, start at login, wake)
-//  records the input target the reducer chose but could not issue because
-//  the device was not published yet. Every later non-transition evaluation
-//  (observePending: a CoreAudio notification or a timed retry) treats the
-//  input as if jackChanged were still true and issues its target when (a) no
-//  Manual_Selection changed the default input since the transition and (b)
-//  now < deadline. Deadlines: start 15 s (Req 12.1), wake 5 s (12.2), jack
-//  3 s (10.14); a jack transition inside the window of the last start or wake
-//  keeps that window. After the deadline, a manual change, or when the rules
-//  no longer pick it, the target is dropped with a note the coordinator logs
-//  once. EXPIRED is the reported failure state (12.3).
-//
-//  Echo suppression: the Watch remembers the UID the coordinator set
-//  ("own"). The property notification that shows that UID is the
-//  coordinator's own change, not a Manual_Selection. A change away from a
-//  default that is no longer published (or from no default) is CoreAudio
-//  picking a replacement, also not manual. Only a published default replaced
-//  by another published device, not by the coordinator, is a Manual_Selection.
-//
-//  Pure, deterministic, total. Times are integer milliseconds on one
-//  monotonic clock supplied by the caller.
-//
-//  Validates: Requirements 12.1, 12.2, 12.3, 10.8, 10.14, 12.7.
-//
-import Foundation
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
 
+import Foundation
 public enum TransitionKind: String, Equatable {
     case start, wake, jack
 }
 
 public enum PendingBounds {
-    /// Req 12.1: routing within 15 s after login (the LaunchAgent starts at login).
     public static let startMs = 15_000
-    /// Req 12.2: routing within 5 s after wake.
     public static let wakeMs = 5_000
-    /// Req 10.14: a jack transition's retry window.
     public static let jackMs = 3_000
 
     public static func ms(_ k: TransitionKind) -> Int {

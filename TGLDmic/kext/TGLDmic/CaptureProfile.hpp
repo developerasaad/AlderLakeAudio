@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2026, TGLDmic contributors.
 // Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
-// Pure, hardware-free per-profile capture parameters (task 8.5, real trace).
 //
 // Capture.cpp takes everything profile-specific that it writes to the
 // controller or the DSP from here:
@@ -18,7 +17,6 @@
 #include "AcerDmicProfile.hpp"
 #include "MsiDmicProfile.hpp"
 
-// IPC3 message script of one on-demand capture profile (task 8.6). The Acer and
 // MSI services share one start/stop/finish implementation parameterized by this
 // descriptor. A profile without a captured script has null arrays: available()
 // is false and the service refuses before any DSP/HDA write.
@@ -42,7 +40,6 @@ template <class T, uint32_t N> constexpr uint32_t count(const T (&)[N]) { return
 // --- Which profile a capture runs with ---------------------------------------
 // Same precedence as the kext flags: adlCapture (Acer one-shot or service),
 // then msiService, else the legacy TGL/CML path. The one-profile rule
-// (Requirement 7.3) keeps adlCapture and msiService from both being true.
 enum class Kind : uint8_t { Legacy, Acer, Msi };
 constexpr Kind kind(bool adlCapture, bool msiService) {
     return adlCapture ? Kind::Acer : msiService ? Kind::Msi : Kind::Legacy;

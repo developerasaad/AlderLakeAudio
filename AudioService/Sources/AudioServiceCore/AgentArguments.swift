@@ -2,7 +2,6 @@
 // All rights reserved.
 
 import Foundation
-
 public enum ServiceCommand: Equatable { case start, version, help }
 public struct ServiceArgumentError: Error, Equatable {
     public let message: String

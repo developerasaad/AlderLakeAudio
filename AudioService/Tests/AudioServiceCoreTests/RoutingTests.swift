@@ -1,21 +1,6 @@
-//
-//  CoordinatorCoreTests.swift
-//  RoutingCoreTests
-//
-//  Unit tests for the coordinator's pure parts: the combined-mode routing
-//  rows on realistic UIDs, local-device resolution by UID, the bounded retry
-//  plan (Req 10.14), the Jack_State payload reader and the jackChanged
-//  tracker (Req 10.8, 10.15).
-//
-//  Device fixtures are the live Stage B layout 200 properties
-//  (tools/ca_probe.swift, 2026-12-13): "Built-in Output"
-//  AppleHDAEngineOutput:1F,3,0,1,1:0 lists only its CURRENT data source
-//  ('ispk' unplugged, 'hdpn' plugged); "Built-in Line Input"
-//  AppleHDAEngineInput:1F,3,0,1,0:1 (source 'line', no jackIsConnected) is the
-//  headset mic and the only AppleHDA input; the DMIC is
-//  TGLDmic_InternalMic_P3_UID. The coordinator is input-only (task 11.7
-//  rework): coordinatorAction never carries an output.
-//
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
+
 import XCTest
 @testable import AudioServiceCore
 @testable import AudioServiceCore
@@ -105,7 +90,7 @@ final class ResolverTests: XCTestCase {
     func testLayout41SplitDevicesAreLocalButNotTargets() {
         // Layout_41: separate Speaker / Headphone (one source each), two inputs.
         // Each split output lists one of 'ispk' / 'hdpn', so under the
-        // hardware rule (JackAgentCore: one current source is enough) both
+        // hardware rule (AudioServiceCore: one current source is enough) both
         // match the UID tier and the result is ambiguous: neither is chosen.
         // (Under the old "both sources" rule neither matched: notFound.)
         let l41 = [
@@ -275,7 +260,6 @@ final class RetryTests: XCTestCase {
     }
 }
 
-/// Task 13.1: the 11.7 open item. A target published after the 3 s retry
 /// window is still applied within the start (15 s) or wake (5 s) bound.
 final class PendingTargetTests: XCTestCase {
     private let local = resolveLocalDevices(layout200).devices
@@ -342,7 +326,6 @@ final class PendingTargetTests: XCTestCase {
     }
 }
 
-/// Task 13.1: the coordinator's own default changes come back as property
 /// notifications; they must not count as a Manual_Selection.
 final class EchoSuppressionTests: XCTestCase {
     private let local = resolveLocalDevices(layout200).devices

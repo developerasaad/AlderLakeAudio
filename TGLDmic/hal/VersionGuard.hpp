@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2026, TGLDmic contributors.
 // Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
-// Interface-version guard and log limits of the DMIC_HAL (task 9.3,
-// Requirements 8.10, 12.4).
 //
 // Pure state, no IOKit, CoreAudio, locks or clock: TGLDmicDriver.cpp owns one
 // ServiceGuard and one LogLimiter, serializes them with its mutexes and passes
@@ -21,11 +19,9 @@
 // entry ID, and never opens, maps or starts that service again. The only
 // re-evaluation is a new service (a new IOKit match notification, for example
 // after a kext update and reboot), which gets its own single log line.
-// PendingIpc3 (an MSI kext built without its IPC3 script; the task 8.5 kext
 // carries it) is logged at default level; the others at error level.
 //
 // Every other repeated HAL log line goes through LogLimiter: at most one line
-// per message key per kLogIntervalNs (60 s, Requirement 12.4).
 #pragma once
 #include <stdint.h>
 #include "EnhancedAudio.hpp"
@@ -107,7 +103,6 @@ inline ProbePlan planProbe(const ServiceGuard &g, uint64_t service, bool haveVer
     return rc.open ? ProbePlan{ProbeStep::Open, rc.decision} : ProbePlan{ProbeStep::Refuse, rc.decision};
 }
 
-// Rate limit for repeated log lines (Requirement 12.4): key k is allowed when it
 // was never logged or when its last allowed line is kLogIntervalNs or more ago.
 // Suppressed lines are counted; the count restarts with each allowed line. A
 // clock that moves backwards re-allows the key (the host uses a monotonic clock).

@@ -7,21 +7,16 @@
 // 2ch S32 physical stream (ch0 = left, ch1 = right) with a software input gain. Core Audio converts
 // that to the Float32 virtual format its clients use.
 //
-// Publication (task 9.1): the device exists only while the driver reports a capture-ready profile
 // (EnhancedAudio::publishDecision). Its format comes from the getInfo reply, its UID is a fixed
 // per-profile string (EnhancedAudio::deviceUID), and it is a plain built-in input device, so the
 // macOS microphone permission applies to every client.
 //
-// Volume and mute (task 9.2): the input volume and mute controls are applied here, in ReadInput,
 // as one effective gain (EnhancedAudio::planGain) published to the IO thread through a lock-free
 // atomic. The setters run on coreaudiod's property threads and persist the values through the
 // host storage, so they survive a coreaudiod restart. EnhancedAudio::kDspGainControl marks the
-// hook for the DSP gain component, which waits for the MSI IPC3 script (task 13.3).
 //
-// Zero time stamps (task 9.2): EnhancedAudio::DmaClock (DmaClock.hpp) turns the kernel's DMA
 // position reports into one stamp per ring, so the device clock follows the DSP's DMA.
 //
-// Interface guard (task 9.3, Requirements 8.10, 12.4): before opening a TGLDmic service the HAL
 // reads its "TGLDmicInterface" registry property. A missing property, a version other than
 // kTGLDmicInterfaceVersion, no profile, a firmware failure or pending-IPC3 is a terminal refusal
 // for that service (EnhancedAudio::ServiceGuard, VersionGuard.hpp): no device, one log line with
@@ -48,7 +43,6 @@
 #include "VersionGuard.hpp"
 #include "../kext/TGLDmic/LogLimit.hpp"
 
-// Build stamp (task 9.4, Requirements 8.10, 13.1): the kTGLDmicInterfaceVersion this binary was
 // compiled with, as a plain string, so scripts/build-hal.sh and the installer can read it from the
 // built plug-in (strings) and compare it with the kext's value without loading either.
 #define TGLDMIC_STAMP_STR2(x) #x
@@ -57,7 +51,6 @@ __attribute__((used)) static const char kTGLDmicHALInterfaceStamp[] =
     "TGLDmicHALInterfaceVersion=" TGLDMIC_STAMP_STR(kTGLDmicInterfaceVersion);
 
 #define kPlugIn_BundleID   "com.labrouss.TGLDmic.driver"
-// Upstream name, kept for every profile (task 9.1 review, evidence/dmic-hal.md): "Internal
 // Microphone" is the macOS term for a laptop's own mic and "(TGLDmic)" separates it from the
 // AppleHDA analog inputs. The UID and model UID are per profile: EnhancedAudio::deviceUID.
 #define kDevice_Name       "Internal Microphone (TGLDmic)"
@@ -77,7 +70,7 @@ enum {
 static constexpr UInt32 kInternalMicSource = 0x696d6963u;
 static const AudioObjectPropertyElement kElementMain = 0;   // kAudioObjectPropertyElementMain (macOS 12 SDK name)
 static const Float64 kSampleRate = 48000.0;              // ticks/frame base; must equal the published rate
-static const UInt32 kChannels = EnhancedAudio::kDeviceChannels;   // exposed to Core Audio (Req 8.2)
+static const UInt32 kChannels = EnhancedAudio::kDeviceChannels;
 static UInt32 gRingFrames = 4096, gSourceChannels = 4, gFrameBytes = 16;
 static const UInt32 kSafetyOffset = 256;
 static const UInt32 kLatency = 48;                       // ~1 ms DSP period
@@ -92,11 +85,9 @@ static os_log_t gLog = OS_LOG_DEFAULT;                    // replaced in Initial
 #define LOG(...) os_log(gLog, __VA_ARGS__)
 #define LOG_ERROR(...) os_log_error(gLog, __VA_ARGS__)
 
-// Log rate limit (task 9.3, Requirement 12.4): a line that can repeat goes through LOG_LIMITED
 // with its own key and is written at most once per EnhancedAudio::kLogIntervalNs (60 s). One-time
 // lines (Initialize, a terminal refusal: once per service) are not limited. Per-event lines that
 // carry their values (a publication, IO started with its seed, the StopIO DMA-rate report) go
-// through LOG_TEXT below: limited by their text (task 13.2).
 // gLogMutex is a leaf lock; it may be taken under gPublishMutex or gIOMutex. Never used on the
 // IO thread.
 enum LogKey : unsigned {
@@ -115,7 +106,6 @@ static bool logAllowed(unsigned key) {
     return ok;
 }
 #define LOG_LIMITED(key, ...) do { if (logAllowed(key)) LOG(__VA_ARGS__); } while (0)
-// Task 13.2 (Requirement 12.4): the per-event lines (a publication, IO started, IO stopped with
 // its DMA-rate report) carry their values, so they are limited by their text (LogLimit.hpp,
 // shared with the kext): an identical line at most once per 60 s, a line with new values at
 // once. Formatted on the calling thread (property or publication threads, never the IO thread).
@@ -130,14 +120,12 @@ static bool textAllowed(const char *text) {
                            if (textAllowed(lt_)) LOG("%{public}s", lt_); } while (0)
 
 // ------------------------------------------------------------------------------------------------
-// Publication state (task 9.1). Written only by applyPublication under gPublishMutex; gFormat and
 // gProfile are stored before gPublished is set (release) and read after it (acquire).
 // ------------------------------------------------------------------------------------------------
 static pthread_mutex_t gPublishMutex = PTHREAD_MUTEX_INITIALIZER;
 static std::atomic<bool> gPublished { false };
 static EnhancedAudio::DeviceFormat gFormat {};
 static uint64_t gProfile = kTGLDmicProfileNone;
-// Terminal refusals by registry entry ID (task 9.3), under gPublishMutex.
 static EnhancedAudio::ServiceGuard gGuard;
 static IONotificationPortRef gNotifyPort = nullptr;
 static io_iterator_t gMatchIter = IO_OBJECT_NULL;
@@ -152,7 +140,6 @@ static AudioServerPlugInHostRef gHost = nullptr;
 static UInt32 gRefCount = 0;
 static int gChannelMode = 0;                             // 0: ch0/1, 1: ch2/3, 2: 4ch blend
 
-// Input volume and mute (task 9.2, Requirements 8.5, 8.6). gControlMutex serializes the setters
 // (property threads only). The getters read the atomics. The IO thread reads only gHalGain, the
 // effective gain from EnhancedAudio::planGain (0 when muted): one lock-free atomic load per buffer,
 // no lock, allocation, system call or log on its gain/mute path.
@@ -196,7 +183,6 @@ static void trace(const char *fn, AudioObjectID obj, const AudioObjectPropertyAd
 }
 
 // ------------------------------------------------------------------------------------------------
-// Input volume and mute (task 9.2, Requirements 8.5, 8.6)
 // ------------------------------------------------------------------------------------------------
 // The one place a control value takes effect. Caller holds gControlMutex (property threads,
 // Initialize); never called on the IO thread.
@@ -204,7 +190,6 @@ static void applyInputGain() {
     const EnhancedAudio::GainPlan p =
         EnhancedAudio::planGain(gVolumeDB.load(), gMuted.load(), EnhancedAudio::kDspGainControl);
     gHalGain.store(p.halGain, std::memory_order_release);
-    // DSP gain hook (Requirement 8.5): unreachable while kDspGainControl is false. After task
     // 13.3 adds the driver's gain capability and set-gain method, send p.dspDb / p.dspMute to the
     // kext here when p.dsp is true (IOConnectCallScalarMethod; this is a property thread, not the
     // IO thread). planGain then sets p.halGain to 1, so the HAL applies no second gain.
@@ -266,7 +251,6 @@ static uint64_t registryEntryId(io_service_t svc) {
 }
 
 // ------------------------------------------------------------------------------------------------
-// Terminal refusals (task 9.3, Requirement 8.10). Caller holds gPublishMutex.
 // ------------------------------------------------------------------------------------------------
 static uint64_t infoField(const uint64_t *info, uint32_t count, int index) {
     return info && count > (uint32_t)index ? info[index] : 0;
@@ -332,7 +316,6 @@ static bool openKernel() {
     if (gConn != IO_OBJECT_NULL && gRing) return true;
     io_service_t svc = IOServiceGetMatchingService(MACH_PORT_NULL, IOServiceMatching(kTGLDmicServiceClass));
     if (!svc) { LOG_LIMITED(kLogStartNoService, "TGLDmic: start refused: kext service not found"); return false; }
-    // Interface version check, step 1 (Requirement 8.10): the registry property, before the open.
     const uint64_t service = registryEntryId(svc);
     if (!admitService(svc, service)) { IOObjectRelease(svc); return false; }
     kern_return_t kr = IOServiceOpen(svc, mach_task_self(), kTGLDmicUserClientType, &gConn);
@@ -358,7 +341,6 @@ static bool openKernel() {
         IOServiceClose(gConn); gConn = IO_OBJECT_NULL; return false;
     }
     // The driver must still be capture-ready and report the profile and format the device was
-    // published with (task 9.1): a firmware-integrity failure since publication, for example,
     // refuses the start instead of running a stream that delivers silence.
     const EnhancedAudio::PublishDecision pd = EnhancedAudio::publishDecision(info, n);
     const EnhancedAudio::DeviceFormat fmt = EnhancedAudio::deviceFormat(info, n);
@@ -393,7 +375,6 @@ __attribute__((unused)) static void closeKernel() {
 }
 
 // ------------------------------------------------------------------------------------------------
-// Device publication (task 9.1, Requirements 8.2, 8.8, 8.9)
 // ------------------------------------------------------------------------------------------------
 // The plug-in object always exists; the device and its stream and controls exist only while
 // published() is true. The decision is EnhancedAudio::publishDecision over the driver's getInfo
@@ -421,7 +402,6 @@ static void notifyDeviceListChanged() {
 
 // Applies one decision for driver service `service` (its registry entry ID). `info` holds the
 // getInfo reply of `count` scalars when there is one. A device that is already published keeps
-// the format and UID it was published with. Logging (task 9.3):
 // - a publication: once per transition to published;
 // - a terminal refusal (VersionGuard.hpp): once per service, through gGuard;
 // - any other refusal: at most once per 60 s per reason (LOG_LIMITED).
@@ -523,7 +503,6 @@ static void startPublication() {
         // no unload entry point (Release reaching 0 is followed by no Initialize), and process exit
         // releases them.
     } else {
-        // Task 13.2 (Req 12.5): a failed registration keeps nothing it created.
         if (gMatchIter != IO_OBJECT_NULL) { IOObjectRelease(gMatchIter); gMatchIter = IO_OBJECT_NULL; }
         if (gNotifyPort) { IONotificationPortDestroy(gNotifyPort); gNotifyPort = nullptr; }
         if (q) dispatch_release(q);

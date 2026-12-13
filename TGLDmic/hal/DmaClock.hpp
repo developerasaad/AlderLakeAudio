@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2026, TGLDmic contributors.
 // Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
-// DMA-position clock behind the DMIC_HAL zero time stamps (task 9.2, Requirement 8.7).
 //
 // Input: the kernel's position reports (kTGLDmicMethodGetPosition, filled by
 // TGLDmic::gatedPosition): the DPIB write offset in the 64 KB ring (bytes,

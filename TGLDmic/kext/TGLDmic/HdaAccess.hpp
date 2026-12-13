@@ -2,7 +2,6 @@
 // Copyright (c) 2026, TGLDmic contributors.
 // Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
 // Pure, hardware-free rules for sharing the HDA controller with AppleHDA
-// (task 10.2, Requirements 9.1, 9.2, 9.3, 9.4, 9.9). The rules are the
 // "DMIC-safe set" of evidence/hda-resource-audit.md section 5.
 //
 // The kext uses this header three ways:

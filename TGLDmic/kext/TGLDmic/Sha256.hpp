@@ -2,7 +2,6 @@
 // Copyright (c) 2026, TGLDmic contributors.
 // Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
 // SHA-256 (FIPS 180-4), self-contained for the TGLDmic kext firmware integrity
-// check (task 8.4, Requirements 7.6/7.7/7.8). IOKit has no libcrypto, so the
 // DMIC_Driver embeds this small digest routine to verify the SOF firmware image
 // SHA-256 against the hash pinned in the selected hardware profile before any
 // DSP/HDA write.

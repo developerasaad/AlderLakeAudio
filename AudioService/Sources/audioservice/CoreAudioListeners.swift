@@ -1,17 +1,9 @@
-//
-//  CoreAudioListeners.swift
-//  MSIRoutingCoordinator
-//
-//  The CoreAudio side of JackAgentCore.ListenerRegistry (task 13.2, Req
-//  12.5). The token is the listener block itself:
-//  AudioObjectRemovePropertyListenerBlock removes only the identical block,
-//  so the block is created once, kept in the token, and passed again on
-//  removal. Same file in forks/jack-agent.
-//
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
+
 import Foundation
 import CoreAudio
 import AudioServiceCore
-
 extension PropertyAddress {
     init(_ a: AudioObjectPropertyAddress) {
         self.init(selector: a.mSelector, scope: a.mScope, element: a.mElement)

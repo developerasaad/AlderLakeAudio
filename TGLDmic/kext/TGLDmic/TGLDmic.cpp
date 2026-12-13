@@ -14,7 +14,6 @@
 extern "C" const unsigned char kSofAdlRi[];
 extern "C" const unsigned int kSofAdlRiSize;
 
-// One-profile rule (Requirement 7.3): the Acer and MSI gates key on mutually
 // exclusive subsystem words, so a single configRead32(0x2C) can satisfy at most
 // one of adlBootCandidate / msiBootCandidate. Lock that invariant at compile
 // time. See EnhancedChecks.hpp Enhanced::atMostOneProfile and tools/msi_gate.py.
@@ -89,7 +88,6 @@ void TGLDmic::joinPowerParent() {
     LOG("PM: power child of %s (power state %u)", parent->getMetaClass()->getClassName(), (unsigned)parent->getPowerState());
 }
 
-// Task 10.3 (Requirements 9.6, 9.7). TGLDmic is a power child of the HDA
 // driver object (AppleHDAController), which is the power child of the HDEF
 // IOPCIDevice. When system sleep lowers that power domain while we hold state
 // 1, IOKit calls this with state 0 before the HDA driver's own setPowerState,
@@ -120,7 +118,6 @@ const char *TGLDmic::platformName() const {
     }
 }
 
-// ---- MSI profile hardware gate (task 8.3, Requirements 7.1, 7.3, 7.4, 7.5) ----
 // The canonical predicate is tools/msi_gate.py; the pure checks live in
 // EnhancedChecks.hpp (Enhanced::msiBootCandidate / msiNhltEp0Match). This file
 // only reads the hardware identity and the NHLT and feeds those pure checks.
@@ -128,7 +125,6 @@ const char *TGLDmic::platformName() const {
 // A 16-bit id read from an IORegistry property (OSData little-endian, or OSNumber).
 // This is the registry-REPORTED id, which OpenCore DeviceProperties injection can
 // spoof; the hardware-read id comes from configRead32 (physical PCI config space).
-// Requirement 7.5 records both so a spoof is visible, never silently trusted.
 static uint32_t registryId16(IOService *p, const char *key) {
     OSObject *o = p ? p->getProperty(key) : nullptr;
     if (auto d = OSDynamicCast(OSData, o)) {
@@ -146,7 +142,6 @@ static uint32_t registryId16(IOService *p, const char *key) {
 // tests/host_nhlt.cpp (real MSI NHLT.bin and corrupted copies).
 
 // Primary NHLT source: the kernel's ACPI tables. macOS does not publish ACPI
-// tables in the IORegistry (task 8.3 hardware fix: `ioreg -a -l` has no "ACPI
 // Tables" and the earlier registry-only lookup found nothing on the MSI).
 // IOACPIPlatformExpert::getACPITableData is protected in the SDK header
 // (IOKit/acpi/IOACPIPlatformExpert.h); the public entry point is
@@ -199,7 +194,6 @@ bool TGLDmic::matchMsiProfile() {
     uint32_t regVendorDevice = (regDevice << 16) | regVendor;   // same packing as hw word
     uint32_t regSubsystem    = (regSubDev << 16) | regSubVen;
 
-    // Record BOTH identities (Requirement 7.5).
     setProperty("HwPciVendorDeviceId", hwVendorDevice, 32);
     setProperty("HwPciSubsystemId", hwSubsystem, 32);
     setProperty("RegistryPciVendorDeviceId", regVendorDevice, 32);
@@ -210,7 +204,6 @@ bool TGLDmic::matchMsiProfile() {
     bool msiOptedIn = bootArg("-tgldmicmsiboot") || bootArg("-tgldmicmsicap") || bootArg("-tgldmicmsisvc");
     bool msiPci = Enhanced::msiBootCandidate(hwVendorDevice, hwSubsystem, kSofAdlRiSize, msiOptedIn);
 
-    // --- NHLT PDM endpoint identity (Requirement 7.1) -----------------------
     // ACPI table first; a registry blob never overrides a present ACPI table.
     msiNhltMatch = false;
     const OSData *acpiNhlt = copyAcpiNhlt(pci);        // retained by us, or null
@@ -246,7 +239,6 @@ bool TGLDmic::matchMsiProfile() {
 
     // Full MSI gate = PCI/subsystem/firmware AND NHLT EP0 (mirrors is_msi_full).
     msiCandidate = msiPci && msiNhltMatch;
-    // Task 10.4: say why the profile did not match (registry only). An
     // unmatched board stays a PCI-only observer: BAR0 is never mapped, nothing
     // is written, and AppleHDA keeps the controller exactly as it had it.
     msiGateReason = msiCandidate ? nullptr
@@ -257,7 +249,6 @@ bool TGLDmic::matchMsiProfile() {
                   : "NHLT unparsable or without the MSI EP0 PDM capture endpoint";
     if (msiGateReason) setProperty("MsiProfileReason", msiGateReason);
 
-    // One-profile rule (Requirement 7.3): Acer and MSI are mutually exclusive.
     if (msiCandidate && adlBootOnly) {
         setProperty("MsiProfileReason", "Acer and MSI gates both matched: one-profile rule refuses both");
         LOG("MSI/Acer gate conflict (subsystem 0x%08x) - refusing both profiles", hwSubsystem);
@@ -340,7 +331,6 @@ IOService *TGLDmic::probe(IOService *provider, SInt32 *score) {
     return super::probe(provider, score);
 }
 
-// Task 13.2 (Requirement 12.4): one rate limit for every kext log line. A key
 // (the line's text, or a logKeyed key) is written to IOLog and the "Log" ring
 // at most once per 60 s; the next written line of that key says how many were
 // dropped. Rules and table: LogLimit.hpp (host-tested, tests/host_loglimit.cpp).
@@ -388,7 +378,6 @@ bool TGLDmic::memoryDecoded() {
     return pci->configRead16(kIOPCIConfigCommand) & kIOPCICommandMemorySpace;
 }
 
-// ---- Controller access guard (task 10.2, Requirements 9.1-9.4) ------------
 // The rules are pure (HdaAccess.hpp, host-tested by tests/host_hda_access.cpp).
 // MSI service: allowlist of the audit's DMIC-safe set. MSI observer: no write.
 // Acer and legacy: denylist only (GCTL/WAKEEN/STATESTS/INTCTL/INTSTS/CORB/RIRB/
@@ -501,7 +490,6 @@ bool TGLDmic::tryInit() {
     gcapRaw = gcap;
     if (!(r32(HDA::LLCH) & HDA::CAP_NEXT_MASK)) { badReads++; return false; }   // capability list not readable yet
     numOut = (gcap >> 12) & 0xF; numIn = (gcap >> 8) & 0xF; numBidi = (gcap >> 3) & 0x1F;
-    // Task 13.2 (Req 12.4): tryInit runs from the 2 s / 10 s timer until it
     // succeeds. Only the first attempt logs GCAP and the capability walk;
     // retries log one line each (at most 3), an implausible stream count once,
     // and a later success one summary line.
@@ -529,7 +517,6 @@ bool TGLDmic::tryInit() {
     int inArg = -1;
     const bool inOverride = PE_parse_boot_argn("tgldmicin", &inArg, sizeof(inArg));
     if (msiCandidate) {
-        // MSI (task 10.2, audit K5): capture uses only SD[ISS-1], from GCAP. No override.
         if (HdaAccess::captureIndex(gcap) != HdaAccess::kNone) capInIndex = HdaAccess::captureIndex(gcap);
         if (inOverride) LOG("cap: tgldmicin=%d ignored on the MSI profile (fixed descriptor SD[ISS-1])", inArg);
         LOG("MSI descriptors from GCAP 0x%04x: capture SD%d tag %u, loader SD%d tag %u", gcap,
@@ -577,27 +564,18 @@ bool TGLDmic::start(IOService *provider) {
         setProperty("FirmwareCandidate", "sof-adl.ri");
         setProperty("FirmwareCandidateBytes", kSofAdlRiSize, 32);
 
-        // MSI Modern 14 C12MO profile (task 8.3). Evaluate the MSI gate beside
-        // the unchanged Acer gate, recording both PCI identities (Req 7.5). At
-        // most one profile matches (Req 7.3). A matched MSI board records its
-        // profile here; NO DSP/HDA/firmware write happens in start() (Req 7.4).
         // The MSI service programs the DSP only on a client start.
         matchMsiProfile();
         setProperty("MsiProfileMatched", msiCandidate);
-        // MSI on-demand capture service (task 8.6): opt-in with -tgldmicmsisvc,
         // mirroring the Acer -tgldmicadlsvc. The service may run only on a matched
-        // MSI board (Req 7.1/7.3/7.4). Whether it actually powers the DSP is a
-        // further gate: MsiDmic::ipc3ScriptAvailable (task 8.5). Mutually
         // exclusive with the one-shot capture arg, as adlService is with adlCapture.
         msiService = msiCandidate && bootArg("-tgldmicmsisvc") && !bootArg("-tgldmicmsicap");
-        // Task 10.2: a matched MSI board without the service is a read-only
         // observer. It maps BAR0 to publish register state for the hardware
         // checks; the write guard (HdaAccess::Policy::ReadOnly) refuses every write.
         msiObserver = msiCandidate && !msiService;
         setProperty("AccessPolicy", msiService ? "MSI strict (DMIC-safe set)" : msiObserver ? "MSI read-only observer" : "shared");
         if (msiCandidate) {
             // PDM endpoint advertises 16-bit; the SOF IPC3 host pipeline widens
-            // to S32_LE (frameBytes 8) — task 8.5, evidence/dmic-params.md.
             setProperty("MsiProfile", "MSI Modern 14 C12MO / sof-adl.ri / 2ch 48k (PDM 16-bit, host S32_LE)");
             setProperty("MsiCaptureChannels", (unsigned long long)MsiDmic::channels, 32);
             setProperty("MsiCaptureSampleRate", (unsigned long long)MsiDmic::rate, 32);
@@ -607,7 +585,6 @@ bool TGLDmic::start(IOService *provider) {
             setProperty("MsiFirmwareCandidate", MsiDmic::firmwareName);
             setProperty("MsiFirmwareBytes", (unsigned long long)MsiDmic::firmwareBytes, 32);
             setProperty("MsiFirmwareSha256", MsiDmic::firmwareSha256);
-            // Capture-ready needs the service, the IPC3 script (task 8.5) and
             // the firmware SHA-256 match; publish() sets the service's value
             // from getInfo's capability bits. The read-only observer never captures.
             setProperty("MsiCaptureReady", false);
@@ -622,7 +599,6 @@ bool TGLDmic::start(IOService *provider) {
 
         if (!adlBootOnly && !msiService && !msiObserver) {
             // Neither the Acer profile nor a matched MSI board: no DSP/HDA/
-            // firmware write. Report the (possibly unmatched) identity (Req 7.4).
             LOG("Alder Lake: PCI-only observer; firmware and capture disabled");
             return true;
         }
@@ -651,7 +627,6 @@ bool TGLDmic::start(IOService *provider) {
         bootDelaySec = 60; // observe candidate streams before the one-shot ROM test
     }
     if (msiService) {
-        // On-demand DSP only (task 8.6, Req 8.12): no boot-time or background DSP
         // boot and no one-shot capture. The DSP is powered solely on a client
         // capture request via gatedStart, and only once the IPC3 script lands.
         readDsp = keepRunning = false;
@@ -659,7 +634,6 @@ bool TGLDmic::start(IOService *provider) {
         captureRequested = false;
         bootRequested = false;
         bootDelaySec = 60;
-        // Task 8.5 / 9.1: check the embedded firmware image against the pinned
         // SHA-256 before the service registers, so getInfo reports CaptureReady
         // (and the HAL publishes) only after a match; a mismatch reports
         // FirmwareFail. CPU only: no DSP, HDA or PCI access. bootDsp checks
@@ -706,7 +680,6 @@ bool TGLDmic::start(IOService *provider) {
             timer->setTimeoutMS(kPollMs);
     }
     if ((adlService || msiService) && !(gate && timer)) {
-        // Task 10.4 (Req 12.3): an on-demand service without its gate or timer
         // is never registered (no user client, no HAL device, no DSP/HDA
         // write). start still returns true, so IOKit keeps the PCI device and
         // AppleHDAController exactly as they are; the reason is published.
@@ -781,14 +754,12 @@ void TGLDmic::publish() {
         setProperty("Streaming", streaming);
         setProperty("StreamGeneration", generation, 64);
         setProperty("PowerHold", pmState == 1);
-        // Sleep/wake (task 10.3). Registry only; the HAL sees the invalidated
         // stream through the existing Streaming state bit and GetPosition errors.
         setProperty("SleepCount", sleepState.powerLosses, 32);
         setProperty("WakeGrantCount", sleepState.grantsAfterLoss, 32);
         setProperty("StreamInvalidatedBySleep", sleepState.streamInvalidated);
         setProperty("ClientsAtSleep", sleepState.clientsAtSleep, 32);
         setProperty("DspFirmwareLostBySleep", sleepState.firmwareLost);
-        // Failure isolation (task 10.4, Req 12.3). FailureState is the getInfo
         // kTGLDmicStateFailed bit; FailureLatched means until reboot.
         setProperty("FailureState", FailureIsolation::failedBit(failState, failureLatched()));
         setProperty("FailureLatched", failState.latched || failureLatched());
@@ -841,7 +812,6 @@ void TGLDmic::publish() {
     if (logLock) IOLockUnlock(logLock);
     if (logCopy) { setProperty("Log", logCopy); logCopy->release(); }
     setProperty("LogSuppressed", suppressed, 32);
-    // Task 13.2 (Req 8.11, 12.5): what is still held, for the 50-cycle leak check.
     setProperty("UserClients", openClients, 32);
     setProperty("DmaBuffersHeld", dmaBuffersHeld(), 32);
     if (ready && ppOffset && hda && memoryDecoded() && inD0()) setProperty("PPCTL", r32(ppOffset + HDA::PP_PPCTL), 32);
@@ -866,7 +836,6 @@ void TGLDmic::watchdog() {
     uint16_t pm = pci->findPCICapability(kIOPCIPowerManagementCapability, &pmCap) ? (pci->configRead16(pmCap + 4) & 3) : 0;
     uint32_t gctl = 0, cs = 0;
     if (pm == 0 && memoryDecoded()) { gctl = r32(HDA::GCTL); if (dsp) cs = d32(DSP::ADSPCS); }
-    // Task 13.2 (Req 12.4): logged on a change only, and at most once per 60 s
     // under one key, because AppleHDA's idle D0/D3 flips can change the state
     // on every 10 s sample. The registry keeps the current values (publish).
     if (pm != wdPm || gctl != wdGctl || cs != wdAdspcs)
@@ -900,7 +869,6 @@ void TGLDmic::timerFired(OSObject *owner, IOTimerEventSource *sender) {
 IOReturn TGLDmic::gatedShutdown(OSObject *o, void *, void *, void *, void *) {
     auto self = OSDynamicCast(TGLDmic, o);
     if (!self) return kIOReturnBadArgument;
-    // Task 10.4: a quarantined DMA keeps its descriptor and its memory (the
     // engine may still address them), but the DSP, the gating bits and the
     // power request are still put back (the base returned before all of it).
     if (self->adlService || self->msiService) {
@@ -922,13 +890,11 @@ IOReturn TGLDmic::gatedShutdown(OSObject *o, void *, void *, void *, void *) {
 
 void TGLDmic::stop(IOService *provider) {
     // PCI-only observers never created a gate, timer or mapping. An MSI service
-    // (task 8.6) and the MSI read-only observer (task 10.2) did, so they take
     // the full shutdown below like the Acer profile.
     if (platformFamily == kPlatformAlderLake && !adlBootOnly && !msiService && !msiObserver) {
         super::stop(provider);
         return;
     }
-    // Task 13.2 (Req 12.5): the timer goes first. removeEventSource closes the
     // work-loop gate, so a timerFired already running finishes before the
     // shutdown below, and none runs after it (the base removed the timer last,
     // so a tick between the shutdown and the removal could boot the DSP again,

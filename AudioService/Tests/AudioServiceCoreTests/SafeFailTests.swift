@@ -1,24 +1,6 @@
-//
-//  SafeFailTests.swift
-//  RoutingCoreTests
-//
-//  Task 13.2: safe selection when jack classification fails (Req 12.6, 12.7).
-//  The jack agent then publishes Headphones (the Req 5.4 fallback: timeout or
-//  a failed 0x19 mic-sense read) or Unknown (pin sense unreadable, or a fatal
-//  agent failure). For both, over every combination of defaults and published
-//  devices in a small universe (both output modes, with and without a jack
-//  change), the reducer, the retry targets and the pending-target model:
-//    * never select the headset mic;
-//    * never select a device that is not published;
-//    * on Unknown, never move a valid default;
-//    * on Headphones, move a valid local input to the DMIC only when the DMIC
-//      is published, else keep it.
-//  The coordinator has no speaker field at all; `make check-nowrite` checks
-//  that its sources write nothing but the three default devices.
-//  Mirrors tools/tests/test_safe_fail.py.
-//
-//  Validates: Requirements 12.6, 12.7, 6.3, 10.2.
-//
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
+
 import XCTest
 @testable import AudioServiceCore
 @testable import AudioServiceCore
@@ -51,7 +33,6 @@ final class SafeFailTests: XCTestCase {
                                                         local: local, jackChanged: changed)
                                     let a = reduceRoute(x)
                                     let u = unavailableTargets(x)
-                                    // Never the headset mic (Req 12.6), never a missing device (12.7).
                                     XCTAssertNotEqual(a.setInput, local.headsetMic)
                                     XCTAssertNotEqual(u.input, local.headsetMic)
                                     for s in [a.setOutput, a.setInput, a.setSysout] {

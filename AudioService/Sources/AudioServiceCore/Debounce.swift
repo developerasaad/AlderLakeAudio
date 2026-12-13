@@ -1,17 +1,7 @@
-//
-//  Debounce.swift
-//  JackAgentCore
-//
-//  Pure Jack_State debounce — a Swift port of `Debouncer` / `debounce()` in
-//  `tools/headset_classifier.py` (task 6.2). Coalesces repeated same-state
-//  presence events within the Debounce_Window into at most one Jack_State
-//  transition (Req 5.10 / design Property 7). Pure and deterministic: no I/O.
-//
-//  Validates: Requirements 5.10.
-//
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
 
 import Foundation
-
 /// Default coalescing window for repeated same-state presence reports (ms).
 /// The documented Debounce_Window default (mirrors `DEBOUNCE_WINDOW_MS`);
 /// equal to ObservationalTiming.settleMs, inside which triggers coalesce.

@@ -1,33 +1,9 @@
-//
-//  GetVerbAllowlist.swift
-//  JackAgentCore
-//
-//  The read-only verb gate of the observational jack agent (task 6.6,
-//  observational rework; owner direction: no vendor COEF, COEFEX, pin-control
-//  or any other SET verb). Every HDA verb the agent sends goes through
-//  ReadOnlyVerbConduit.sendVerbRaw, which refuses anything that is not one of
-//  three GET verbs with a zero payload on codec address 0:
-//
-//    0xF09  GET_PIN_SENSE              (classification: 0x21 and 0x19)
-//    0xF07  GET_PIN_WIDGET_CONTROL     (logging: 0x14, 0x19, 0x21)
-//    0xF1C  GET_CONFIGURATION_DEFAULT  (diagnostics)
-//
-//  The conduit never calls its transport for a refused command, so a refused
-//  verb never reaches AppleALC's ALCUserClientProvider. The transport (the
-//  IOConnectCallScalarMethod call) lives in the executable's VerbClient and is
-//  reachable only through this conduit. GetVerbAllowlistTests proves the
-//  refusal over every 12-bit verb id; `make check-nowrite` and
-//  SourceNoWriteTests fail the build if a SET opcode appears in Sources/.
-//
-//  Command encoding (AppleALC / MicFix convention): nid << 20 | verb << 8 |
-//  param, decoded into the three scalars the user client takes.
-//
-//  Validates: Requirements 5.11 (no sample data), 4.10/7.1 (gate), and the
-//  owner's observational direction (no codec writes).
-//
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
+
 import Foundation
 
-/// The only HDA verbs the agent may send. All are GET verbs.
+/// The only HDA verbs AudioService may send. All are GET verbs.
 public enum GetVerb: UInt32, CaseIterable {
     case pinSense = 0xF09
     case pinWidgetControl = 0xF07

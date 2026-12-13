@@ -3,7 +3,6 @@
 // Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
 #pragma once
 // Log rate limit for the kext's logLine and the HAL's per-event lines
-// (task 13.2, Requirement 12.4): a message key is written at most once per
 // kIntervalNs (60 s). The key is the formatted text for ordinary lines, so an
 // identical line repeats at most once a minute while a line with new values is
 // written at once. A call site whose text varies on every call (the 10 s

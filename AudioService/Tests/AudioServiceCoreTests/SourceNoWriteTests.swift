@@ -1,16 +1,7 @@
-//
-//  SourceNoWriteTests.swift
-//  JackAgentCoreTests
-//
-//  The source half of the no-write guarantee (task 6.6, observational
-//  agent): the same rules as `make check-nowrite`, run on every swift test.
-//  With // comments removed, Sources/*/*.swift contains no SET verb opcode
-//  literal (0x7xx, 0x3xx, 0x5xx, 0x4xx), no SET_* identifier, no setPinCtl /
-//  setEAPD, no COEF helper, exactly one IOConnectCallScalarMethod call (in
-//  VerbClient.swift, the conduit transport) and one ReadOnlyVerbConduit.
-//
-import XCTest
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
 
+import XCTest
 final class SourceNoWriteTests: XCTestCase {
     private struct Line { let file: String; let number: Int; let text: String }
 

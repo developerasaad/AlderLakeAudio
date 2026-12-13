@@ -1,22 +1,9 @@
-//
-//  Identity.swift
-//  MSIJackAgent
-//
-//  Reads the unspoofed hardware identity from the IORegistry so the MSI gate
-//  (JackAgentCore.isMSIFull) can refuse to run on any other machine
-//  (Requirements 4.10, 7.1). Walks up from AppleALC's verb-client provider:
-//
-//     ALCUserClientProvider -> IOHDACodecDevice -> AppleHDAController -> HDEF(PCI)
-//
-//  reading the codec vendor/device, the PCI controller + subsystem 4-tuple, and
-//  the selected AppleALC layout id. The IORegistry-walk approach is derived from
-//  MicFix's getAudioID (upstream/MicFix); attribution preserved in ../../NOTICE.
-//
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
 
 import Foundation
 import IOKit
 import AudioServiceCore
-
 struct HardwareIdentity {
     let pci: PciIdentity
     let codecVendorDevice: UInt32

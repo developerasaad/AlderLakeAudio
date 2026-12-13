@@ -3,7 +3,6 @@
 
 import Foundation
 import AudioServiceCore
-
 private func installSignalHandlers(_ onSignal: @escaping () -> Void) -> [DispatchSourceSignal] {
     [SIGTERM, SIGINT].map { signalNumber in
         signal(signalNumber, SIG_IGN)

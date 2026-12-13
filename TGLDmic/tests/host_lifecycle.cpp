@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2026, TGLDmic contributors.
 // Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
-// Host test for the capture lifecycle (task 8.6, Requirements 8.1, 8.3, 8.4,
 // 8.12). Drives the same Lifecycle::clientStart / clientStop templates that
 // TGLDmic::gatedStart / gatedStop run in the kext, with a recording backend in
 // place of the hardware helpers. No hardware, no kernel headers:
@@ -47,7 +46,6 @@ struct Rig {
     void idle() { dma = false; dspOn = false; dspOwned = false; powerHeld = false; }
     void rollback() { ev.push_back(Ev::Rollback); idle(); }
     void finish() { ev.push_back(Ev::Finish); idle(); ++tearDowns; }
-    // Lowest idle power state (Req 8.4): no DMA, DSP core off, no power hold.
     bool isIdle() const { return !dma && !dspOn && !dspOwned && !powerHeld; }
 };
 
@@ -106,13 +104,10 @@ void testGate() {
 }
 
 // A profile with no IPC3 script (the shape MsiDmicProfile.hpp had before the
-// task 8.5 trace): its service must stay pending.
 namespace NoScriptProfile { constexpr bool ipc3ScriptAvailable = false; }
 
-// Task 8.5: the shipped MSI profile carries the trace script, so an MSI start
-// goes through the full bring-up in the Requirement 8.1 order.
 void testShippedMsiProceeds() {
-    static_assert(MsiDmic::ipc3ScriptAvailable, "shipped MSI profile carries the IPC3 script (task 8.5)");
+    static_assert(MsiDmic::ipc3ScriptAvailable, "shipped MSI profile carries the IPC3 script");
     assert(msiStartAllowed(MsiDmic::ipc3ScriptAvailable));
     GateIn in = gateFor(Prof::MsiPending);
     in.ipc3ScriptAvailable = MsiDmic::ipc3ScriptAvailable;
@@ -131,7 +126,6 @@ void testShippedMsiProceeds() {
     assert(rig.bringUps == 50 && rig.tearDowns == 50 && clients == 0);
 }
 
-// Requirements 8.1, 8.12: with no IPC3 script a start makes no controller,
 // DSP or firmware access and leaves the refcount at 0.
 void testPendingGuard() {
     assert(!msiStartAllowed(NoScriptProfile::ipc3ScriptAvailable));
@@ -148,7 +142,6 @@ void testPendingGuard() {
     assert(clients == 0 && rig.ev.empty() && rig.isIdle());
 }
 
-// Requirement 8.1: power, firmware, pipeline/DMA, in that order, on first client.
 void testBringUpOrder() {
     Rig rig; uint32_t clients = 0;
     StartOutcome o = clientStart(rig, gateFor(Prof::MsiReady), clients);
@@ -161,7 +154,6 @@ void testBringUpOrder() {
     o = clientStart(rig, gateFor(Prof::MsiReady), clients);
     assert(o.gate == Gate::Busy && clients == 1 && rig.ev.empty());
 
-    // Requirements 8.3/8.4: last stop tears down and idles the DSP.
     assert(clientStop(rig, clients) == StopResult::TornDown);
     assert(clients == 0 && same(rig.ev, {Ev::Finish}) && rig.isIdle());
     assert(clientStop(rig, clients) == StopResult::NotRunning);
@@ -221,7 +213,6 @@ void testRollback() {
     }
 }
 
-// Requirement 8.3: trigger-stop + DMA stop/reset worst case fits the 2 s budget.
 void testBoundedStop() {
     assert(kStopBudgetUs == 2000000);
     assert(kIpcReplyTimeoutUs == 500000);
@@ -277,7 +268,6 @@ void testRandomSequences() {
     assert(runs == 4u * 300u * 60u);
 }
 
-// --- Task 13.2 (Requirements 8.11, 12.5): ring release on the last close ----
 // Model of the kext's user-client accounting (TGLDmic::gatedClientOpened /
 // gatedClientClosed, TGLDmicUserClient::leaveOwner) and of ringMemory's lazy
 // allocation, driven through Lifecycle::releaseBuffersOnClose.
@@ -359,8 +349,6 @@ void testBufferReleaseOnClose() {
     assert(steps == 20000);
 }
 
-// --- Task 8.6 hardware fix: DMA allocation stays possible across sessions ---
-// Every session ends with the DSP off (Req 8.4) and its buffers freed (Req
 // 8.11), so every start allocates the 512 KiB firmware buffer again. Model of
 // the low memory below 4 GB after some uptime: pages held by other kernel users
 // everywhere, no free run of 128 pages (the base's kmem_alloc_contig request,
@@ -501,7 +489,6 @@ void testFragmentedAllocationCycles() {
         assert(!rig.pt.held() && !rig.capBdl.held() && rig.ring.held());
         --open;
         if (releaseBuffersOnClose(open, clients, false)) rig.releaseAll();
-        // Req 8.11: nothing held after the final stop and close; the DSP is idle.
         assert(rig.buffersHeld() == 0 && mem.ours() == 0 && !rig.dspOn && !rig.power);
     }
     assert(rig.boots == 50);

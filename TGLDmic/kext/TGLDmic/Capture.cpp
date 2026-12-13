@@ -54,7 +54,7 @@ bool TGLDmic::ipcSend(const uint32_t *msg, uint32_t words, uint32_t *reply, uint
     for (uint32_t i = 0; i < words; i++) dw32(DSP::MBOX_DOWN + 4 * i, msg[i]);
     dw32(DSP::HIPCIDR, DSP::IPC_BUSY);
     uint32_t a = 0;
-    for (uint32_t t = 0; t < Lifecycle::kIpcReplyTimeoutUs; t += 10) {   // 500 ms (stop budget, Req 8.3)
+    for (uint32_t t = 0; t < Lifecycle::kIpcReplyTimeoutUs; t += 10) {
         a = d32(DSP::HIPCIDA);
         if (a == 0xFFFFFFFF) return false;
         if (a & DSP::IPC_DONE) break;
@@ -76,7 +76,6 @@ bool TGLDmic::ipcSend(const uint32_t *msg, uint32_t words, uint32_t *reply, uint
 
 bool TGLDmic::replay(const IpcMsg *list, uint32_t count, const char *phase) {
     for (uint32_t i = 0; i < count; i++) {
-        // Task 10.3: a start that is replaying its setup/start script stops
         // between messages when system sleep is waiting for the gate. The
         // caller then rolls back, and the sleep handler finds nothing to undo.
         if (startInFlight && powerLossPending) { capFail("system sleep requested during start", i); return false; }
@@ -112,7 +111,6 @@ bool TGLDmic::prepareCaptureStream(uint32_t idx, uint32_t tag) {
         capFail("invalid DMA range or stream", idx); return false;
     }
     uint32_t sd = sdOffset(idx);
-    // Task 8.6 hardware fix: the ring is scatter-gather below 4 GB (Linux SOF
     // PCM buffers are SNDRV_DMA_TYPE_DEV_SG). Page table for the DSP host
     // component: one 20-bit PFN per ring page, packed 2.5 bytes each
     // (snd_sof_create_page_table); BDL: one entry per contiguous run within each
@@ -151,11 +149,8 @@ bool TGLDmic::prepareCaptureStream(uint32_t idx, uint32_t tag) {
 
 // The ring lives while a user client is open: the HAL maps it (ringMemory)
 // before each kernel start and unmaps it after the kernel stop, then closes its
-// client; the last close releases it (task 13.2, clientClosed). The page table
 // and the BDL are per session: released when a session ends or a start fails
-// (task 10.4) and allocated again by the next start. A failed allocation keeps
 // nothing but the ring.
-// Task 8.6 hardware fix: the ring is scatter-gather (at most one segment per
 // page), the page table and the BDL are one page each; nothing needs a
 // multi-page physically contiguous run, so a fragmented low memory no longer
 // refuses a start. The HAL's mapping of the ring is unchanged (same
@@ -234,7 +229,6 @@ bool TGLDmic::pipelineStart() {
 void TGLDmic::pipelineStop() {
     if (adlService) { stopAcerService(); return; }
     if (msiService) { stopMsiService(); return; }
-    // Task 10.4: only a descriptor this driver claimed is stopped and released
     // (the base also wrote the configured descriptor when nothing was claimed).
     if (!capClaim.active() || capClaim.stuck) { triggered = setupDone = streaming = false; return; }
     const uint32_t idx = capClaim.index, sd = sdOffset(idx);
@@ -267,7 +261,6 @@ struct TGLDmic::ServiceOps {
     bool powered {false};
     bool streaming() const { return self->streaming; }
     // Hold power first: this wakes the HDA driver, which takes the controller out of reset.
-    // First step of an attempt: the result texts describe this attempt only (task 10.4).
     bool powerUp() {
         self->captureResult[0] = 0;
         self->bootResult[0] = 0;
@@ -279,10 +272,9 @@ struct TGLDmic::ServiceOps {
     bool bootFirmware() {
         self->LOG("svc: DSP not running - booting");
         self->keepRunning = true;
-        return self->bootDsp();                 // MSI: firmware SHA-256 gate (task 8.4) inside
+        return self->bootDsp();
     }
     // bootDsp already powered the DSP down and restored the gating bits, also
-    // after a loader quarantine. Task 10.4: the power request is dropped in
     // every case, so a failed boot never keeps AppleHDAController from idling
     // (the base kept it when the loader was quarantined).
     void abandonBoot() { self->keepRunning = false; self->releasePower(); }
@@ -299,7 +291,6 @@ struct TGLDmic::ServiceOps {
         return ok;
     }
 
-    // ---- SleepWake.hpp (task 10.3) -------------------------------------
     bool powerLossPending() const { return self->powerLossPending; }
     bool captureActive() const { return self->captureActive(); }
     bool dspPowered() const {
@@ -325,7 +316,6 @@ struct TGLDmic::ServiceOps {
     }
     // Lowest DSP power state the base supports: core 0 stalled, reset and
     // unpowered (CPA clear), gating bits restored, DEVC handed back.
-    // Task 10.4: also after a quarantine (only the stuck DMA is left alone),
     // and the gating bits go back in every case (PCI config is reachable in
     // D3hot; EM2 is skipped when it reads all-ones).
     void powerDownDsp() {
@@ -355,8 +345,6 @@ struct TGLDmic::ServiceOps {
         else if (self->msiService) self->finishMsiService();
         else { self->corePowerDown(); self->gating(true); self->keepRunning = false; self->releasePower(); }
     }
-    // Last client: stop the pipeline and DMA (bounded, Req 8.3), power the DSP
-    // down to its idle state and let the controller idle again (Req 8.4).
     void finish() {
         if (self->adlService) { self->finishAcerService(); return; }
         if (self->msiService) { self->finishMsiService(); return; }
@@ -381,18 +369,17 @@ IOReturn TGLDmic::gatedStart(OSObject *o, void *, void *, void *, void *) {
     if (!self) return kIOReturnBadArgument;
     const Lifecycle::GateIn in = self->lifecycleGate();
     ServiceOps ops {self};
-    auto guarded = SleepWake::guard(ops, self->sleepState);   // sleep/wake rules (task 10.3)
+    auto guarded = SleepWake::guard(ops, self->sleepState);
     const Lifecycle::StartOutcome out = Lifecycle::clientStart(guarded, in, self->startCount);
     if (out.gate == Lifecycle::Gate::Proceed && out.result == Lifecycle::StartResult::PowerFailed)
         self->capFail(ops.powered ? "start: controller registers not readable after the power grant"
                                   : "start: power state 1 not granted or controller not usable within 3 s",
                       (uint32_t)self->pmState);
-    self->noteStart(out);                                     // terminal state (task 10.4)
+    self->noteStart(out);
     switch (out.gate) {
         case Lifecycle::Gate::Unsupported: return kIOReturnUnsupported;
         // A build without the MSI IPC3 script (MsiDmic::ipc3ScriptAvailable
         // false). Refused BEFORE any power hold or DSP/HDA/firmware access,
-        // refcount untouched; the pending state is published (Req 8.1, 8.12).
         case Lifecycle::Gate::PendingIpc3: self->reportMsiPending(); return kIOReturnUnsupported;
         case Lifecycle::Gate::NotReady: if (self->failureLatched()) self->publish(); return kIOReturnNotReady;
         case Lifecycle::Gate::Busy: return kIOReturnExclusiveAccess;
@@ -433,7 +420,6 @@ IOReturn TGLDmic::gatedStop(OSObject *o, void *, void *, void *, void *) {
     return kIOReturnSuccess;
 }
 
-// System sleep (task 10.3, Requirements 9.6, 9.7). setPowerState(0) runs this
 // on the command gate when IOKit takes away the power TGLDmic holds. IOKit
 // does that to a power child before its parent (the HDA driver object) changes
 // state, and waits for this call to return. So the capture DMA is stopped and
@@ -492,7 +478,6 @@ IOReturn TGLDmic::gatedEnsureBuffers(OSObject *o, void *, void *, void *, void *
     return (self && self->ensureCaptureBuffers()) ? kIOReturnSuccess : kIOReturnNoMemory;
 }
 
-// ---- User-client accounting (task 13.2, Requirements 8.11, 12.5) ----------
 uint32_t TGLDmic::dmaBuffersHeld() const {
     const DmaBuffer *all[] = { &ringBuf, &ptBuf, &capBdl, &clBuf, &bdlBuf };
     uint32_t n = 0;
@@ -542,7 +527,6 @@ IOReturn TGLDmic::readPosition(uint64_t *dpibBytes, uint64_t *hostTime, uint64_t
 
 IOMemoryDescriptor *TGLDmic::ringMemory() {
     if (!serviceMode || (platformFamily == kPlatformAlderLake && !adlService && !msiService)) return nullptr;
-    // No capture DMA allocation for an MSI service that cannot start (task 8.6).
     if (msiStartPending()) return nullptr;
     if (!gate || gate->runAction(gatedEnsureBuffers) != kIOReturnSuccess) return nullptr;
     if (!ringBuf.mem) return nullptr;
@@ -557,7 +541,6 @@ uint32_t TGLDmic::stateBits() {
            (FailureIsolation::failedBit(failState, failureLatched()) ? kTGLDmicStateFailed : 0u);
 }
 
-// ---- Failure isolation (task 10.4, Requirements 9.8, 9.9, 12.3) ------------
 bool TGLDmic::controllerReachable() {
     return pci && hda && memoryDecoded() && inD0();
 }
@@ -591,7 +574,6 @@ void TGLDmic::noteStart(const Lifecycle::StartOutcome &o) {
     if (!failState.failed) failReason[0] = 0;
 }
 
-// --- getInfo contract fields (task 8.7, Requirement 8.10) -------------------
 // profileId / capabilityBits / captureChannels / captureFrameBytes fill the
 // getInfo reply (indices kTGLDmicInfo* in TGLDmicShared.h). The values come
 // from the pure InterfaceInfo functions, which tests/host_interface.cpp checks
@@ -600,7 +582,6 @@ void TGLDmic::noteStart(const Lifecycle::StartOutcome &o) {
 // 16-byte frames). The capability bits say whether capture is usable now; MSI
 // reports CaptureReady once its service has verified the firmware image against
 // the pinned SHA-256 (start(), before registerService), and PendingIpc3 only in
-// a build without the IPC3 script (task 8.5).
 static_assert(InterfaceInfo::legacyChannels == TGLDmic::kChannels &&
               InterfaceInfo::legacyFrameBytes == TGLDmic::kFrameBytes,
               "legacy getInfo geometry must match the kext ring format");
@@ -795,7 +776,7 @@ bool TGLDmic::captureAcer() {
         replay(AcerDmic::stop+1, 1, "acer-free");
         replay(AcerDmic::teardown, COUNT(AcerDmic::teardown), "acer-teardown");
     }
-    { HdaRegs r = regs(); FailureIsolation::releaseBits(r, hdaCaps(), capClaim); }   // own bits back (task 10.4)
+    { HdaRegs r = regs(); FailureIsolation::releaseBits(r, hdaCaps(), capClaim); }
     captureOwned=false;
     releaseCaptureBuffers();
     if (ok && captureState!=2) {
@@ -808,10 +789,8 @@ bool TGLDmic::captureAcer() {
 }
 
  
-// ---------------- On-demand capture service, parameterized by profile (task 8.6) ----
 // One implementation for the Acer and MSI services; each passes its IPC3 script
 // (CaptureProfile::kAcerScript / kMsiScript). Acer: the hardware-proven RC1
-// sequence. MSI: the owner's Linux trace (task 8.5, MsiDmicProfile.hpp).
 namespace {
 using CaptureProfile::kAcerScript;
 using CaptureProfile::kMsiScript;
@@ -822,15 +801,12 @@ static_assert(CaptureProfile::kLegacy.hdaFormat == FMT_48K_32BIT_4CH && CaptureP
               CaptureProfile::kMsi.ringBytes == RING_BYTES && CaptureProfile::kMsi.periodBytes == PERIOD_BYTES &&
               CaptureProfile::pages(CaptureProfile::kMsi) == PAGES && CaptureProfile::pages(CaptureProfile::kAcer) == PAGES,
               "profile geometry must match the capture buffers");
-// Requirement 8.3: trigger-stop + DMA stop/reset fit the 2 s stop budget.
 static_assert(Lifecycle::stopFitsBudget(Lifecycle::kTriggerStopMsgs), "pipeline stop exceeds 2 s budget");
 // The MSI stop list is TRIG_STOP, PCM_FREE: stopService sends [0] before the
 // DMA stop and [1] after it (commands checked in tests/host_msi_script.cpp).
 static_assert(COUNT(MsiDmic::stop) == Lifecycle::kTriggerStopMsgs + 1, "MSI stop list must be TRIG_STOP, PCM_FREE");
-// Task 10.3: the whole sleep quiesce (stop list + teardown + DSP power-down) is bounded.
 static_assert(SleepWake::quiesceFitsBudget(COUNT(AcerDmic::stop), COUNT(AcerDmic::teardown)),
               "Acer sleep quiesce exceeds its budget");
-// Task 10.3 / 8.5: MSI worst case 2 stop + 8 teardown messages: 5.17 s nominal,
 // 10.34 s with the poll-overhead factor, within the 15 s sleep budget.
 static_assert(SleepWake::quiesceFitsBudget(COUNT(MsiDmic::stop), COUNT(MsiDmic::teardown)),
               "MSI sleep quiesce exceeds its budget");
@@ -839,7 +815,6 @@ static_assert(FailureIsolation::startFitsBudget(COUNT(MsiDmic::setup), COUNT(Msi
               "MSI start attempt exceeds its budget");
 static_assert(SleepWake::quiesceFitsBudget(COUNT(kIpc_stop), COUNT(kIpc_teardown)),
               "legacy sleep quiesce exceeds its budget");
-// Task 10.4 (Req 12.3): one start attempt, including its rollback, is bounded.
 static_assert(FailureIsolation::startFitsBudget(COUNT(AcerDmic::setup), COUNT(AcerDmic::start),
                                                 COUNT(AcerDmic::stop), COUNT(AcerDmic::teardown)),
               "Acer start attempt exceeds its budget");
@@ -878,7 +853,6 @@ void TGLDmic::reportMsiPending() {
 
 // MSI service = the shared service with the MSI script. gatedStart refuses a
 // pending MSI start before any power hold; the checks here are defense in depth
-// so no caller can reach a DSP/HDA write without the script (Req 8.1, 8.12).
 bool TGLDmic::startMsiService() {
     if (!msiService) return false;
     if (msiStartPending() || !kMsiScript.available()) { reportMsiPending(); return false; }
@@ -898,7 +872,6 @@ bool TGLDmic::startService(const DmicServiceScript &s, bool dspOwned) {
     }
     uint32_t idx = UINT32_MAX;
     if (msiService) {
-        // MSI (task 10.2, audit K5/K8): only SD[ISS-1] with tag ISS, computed
         // from GCAP; idle, tag unused by any other input, PPCTL.GPROCEN = 1.
         // Never a lower descriptor: if it is not free, refuse with the reason.
         if (guardRejects) { capFail("MSI: access guard refused a write earlier",guardRejects); return false; }
@@ -950,7 +923,6 @@ bool TGLDmic::startService(const DmicServiceScript &s, bool dspOwned) {
         if (now!=initial) { moved=true; break; }
     }
     if (!moved) { capFail("DMA did not start",idx); return false; }
-    // Task 10.4: a write the MSI guard dropped during this start means the
     // sequence did not run as written. Refuse (rollback); latched until reboot.
     if (msiService && guardRejects) { capFail("MSI: access guard refused a write during the start",guardRejects); return false; }
     generation++; streaming=true; captureState=1;
@@ -960,7 +932,6 @@ bool TGLDmic::startService(const DmicServiceScript &s, bool dspOwned) {
 }
 
 // Last client: IPC trigger-stop, then stop/reset capture DMA. Both steps are
-// bounded polls that fit the 2 s budget (Lifecycle::stopFitsBudget, Req 8.3);
 // a DSP that does not answer the trigger-stop cannot delay the DMA stop past
 // one IPC timeout. Resource release (PCM_FREE + teardown) follows the stop.
 bool TGLDmic::stopService(const DmicServiceScript &s) {
@@ -992,11 +963,10 @@ bool TGLDmic::stopService(const DmicServiceScript &s) {
     return true;
 }
 
-// FailureIsolation::unwind adapter for the on-demand services (task 10.4).
 struct TGLDmic::ServiceUnwind {
     TGLDmic *self;
     const DmicServiceScript &s;
-    bool stopCapture() { return self->stopService(s); }   // bounded (Req 8.3); false = quarantined
+    bool stopCapture() { return self->stopService(s); }
     bool stopLoader() { return true; }                     // the loader never outlives bootDsp
     FailureIsolation::DspOff dspOff() {
         if (!self->controllerReachable()) return FailureIsolation::DspOff::Lost;
@@ -1014,8 +984,6 @@ struct TGLDmic::ServiceUnwind {
 // Last client / failed start / shutdown: stop the pipeline and DMA, put the
 // DSP in the lowest power state the base supports (core 0 off, CPA clear),
 // put the gating bits back and drop the controller power request so the HDA
-// driver may idle the controller (Req 8.4). Order and rules:
-// FailureIsolation::unwind (host-tested). Task 10.4: after a quarantine (now or
 // earlier) only the stuck descriptor and its memory are left as they are; the
 // DSP power-down, the gating restore and the power release still happen (the
 // base returned early and kept all three).

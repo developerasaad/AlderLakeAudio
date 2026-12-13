@@ -1,27 +1,8 @@
-//
-//  LogRateLimiter.swift
-//  JackAgentCore
-//
-//  Rate limit for the agents' log lines (task 13.2, Requirement 12.4): a
-//  message key (normally the full message text) is written at most once per
-//  60 s. The next written line of that key reports how many were dropped.
-//  Used by MSIJackAgent's and MSIRoutingCoordinator's Log, which apply it to
-//  every line, lifecycle lines included.
-//
-//  Pure and clock-injected (the caller passes monotonic seconds), so the rule
-//  is unit-tested (LogRateLimiterTests). Bounded memory: at most `capacity`
-//  keys are remembered. When a new key arrives and the table is full, keys
-//  whose 60 s window has passed are dropped first (nothing would be limited
-//  by them), then the key written longest ago. Evicting a key whose window is
-//  still open can let it through early; that needs more than `capacity`
-//  distinct messages within 60 s.
-//
-//  Validates: Requirements 12.4, 12.5 (no unbounded growth).
-//
-import Foundation
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
 
+import Foundation
 public struct LogRateLimiter {
-    /// Minimum interval between two written lines of one key (Req 12.4).
     public static let intervalSeconds: Double = 60
 
     public struct Decision: Equatable {

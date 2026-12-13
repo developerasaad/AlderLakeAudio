@@ -1,12 +1,5 @@
-//
-//  DebounceTests.swift
-//  JackAgentCoreTests
-//
-//  Unit tests for the pure debounce (mirrors Python property test 6.5): the
-//  number of emitted transitions equals the number of actual state changes
-//  after coalescing same-state runs; a run of identical states yields at most
-//  one transition.
-//
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
 
 import XCTest
 @testable import AudioServiceCore
