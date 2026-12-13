@@ -5,6 +5,7 @@
 //   c++ -std=c++17 -Wall -Wextra -Werror -Wno-unused-parameter -Ikext/TGLDmic tests/hal_source_contract.cpp
 //       -framework CoreAudio -framework CoreFoundation -framework IOKit -o /tmp/hal_source_contract
 #include "../hal/TGLDmicDriver.cpp"
+#include "InterfaceInfo.hpp"
 #include <cassert>
 #include <cmath>
 #include <cstdio>

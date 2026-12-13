@@ -5,8 +5,8 @@
 // captured on Linux and corrupted copies of it.
 //
 //   host_nhlt [NHLT.bin]
-// Default path (run from the fork root, as scripts/build-all.sh does):
-//   ../../evidence/msi-hackintosh-diagnostics-20261211-2144/04-acpi/NHLT.bin
+// Default path (run from the TGLDmic directory, as tests/run-host-tests.sh does):
+//   tests/fixtures/msi-nhlt.bin (the MSI NHLT read from /sys/firmware/acpi/tables/NHLT)
 #include "NhltCheck.hpp"
 #include "MsiDmicProfile.hpp"
 #include <cassert>
@@ -46,7 +46,7 @@ static Header header(const Bytes &b, uint32_t *len = nullptr) {
 
 int main(int argc, char **argv) {
     const char *path = argc > 1 ? argv[1]
-        : "../../evidence/msi-hackintosh-diagnostics-20261211-2144/04-acpi/NHLT.bin";
+        : "tests/fixtures/msi-nhlt.bin";
     const Bytes real = readFile(path);
     if (real.empty()) { fprintf(stderr, "host_nhlt: cannot read %s\n", path); return 1; }
     assert(real.size() == MsiDmic::nhltLinuxBytes);

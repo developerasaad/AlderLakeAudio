@@ -28,7 +28,8 @@ The archive contains `Kexts/AppleALC.kext`, `Kexts/TGLDmic.kext`, `AlderLakeAudi
 The tests that run during the build are:
 
 - the AudioService Swift package tests (`swift test`);
-- the TGLDmic Python tests in `TGLDmic/tests`.
+- the TGLDmic Python tests in `TGLDmic/tests`;
+- the TGLDmic C++ host tests, compiled and run by `TGLDmic/tests/run-host-tests.sh`. They use the MSI NHLT table in `TGLDmic/tests/fixtures/msi-nhlt.bin`.
 
 `Scripts/verify-release.sh <archive>` checks a finished archive: its checksum, the exact archive layout, the executable `Uninstall.sh`, the manifest checksums, the package resources (the Welcome, License and Conclusion RTF files and their declared types), the package payload, and that the installed `uninstall.sh` equals `Uninstall.sh`. The build runs it automatically, and so does CI.
 
