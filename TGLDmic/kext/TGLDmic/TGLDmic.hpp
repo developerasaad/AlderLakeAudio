@@ -19,26 +19,19 @@
 
 struct IpcMsg;   // IpcReplay.hpp
 namespace InterfaceInfo { struct Inputs; }   // InterfaceInfo.hpp (getInfo field derivation)
-// CaptureProfile.hpp (host-tested), with the Acer and MSI descriptors.
+// CaptureProfile.hpp (host-tested), with the MSI descriptor.
 struct DmicServiceScript;
 
-// TGLDmic: Digital Microphone driver for Intel Tiger Lake (cAVS 2.5) and
-// Comet Lake / Cannon Lake / Coffee Lake (cAVS 1.8), including ThinkPad X1 Carbon Gen 7.
+// TGLDmic: digital microphone driver for the MSI Modern 14 C12MO: Intel Alder Lake PCH-P HD Audio
+// controller 8086:51C8 (cAVS 2.5 DSP), subsystem 1462:13FE, two-channel PDM microphone.
 // Matches the HDA controller next to AppleHDA (own IOMatchCategory, provider is never opened),
 // boots Intel SOF production-signed firmware on the audio DSP and streams 48 kHz DMIC audio.
 class TGLDmic : public IOService {
     OSDeclareDefaultStructors(TGLDmic)
     friend class TGLDmicUserClient;
 public:
-    enum PlatformFamily : uint32_t {
-        kPlatformUnknown   = 0,
-        kPlatformTigerLake  = 1, // Intel Tiger Lake LP/H (cAVS 2.5)
-        kPlatformCometLake  = 2, // Intel Comet Lake / Cannon Lake / Coffee Lake (cAVS 1.8)
-        kPlatformAlderLake  = 3, // ADL-P candidate; PCI-only observer until firmware/topology validation
-    };
-
-    // ---- Phase 4 service API (called by TGLDmicUserClient; all serialized on the work loop) ----
-    static constexpr uint32_t kRingBytes = 0x10000, kFrameBytes = 16, kRate = 48000, kChannels = 4;
+    // ---- Service API (called by TGLDmicUserClient; all serialized on the work loop) ----
+    static constexpr uint32_t kRingBytes = 0x10000, kRate = 48000;
     IOReturn clientStart();                       // refcounted: first start boots DSP if needed + starts pipeline
     IOReturn clientStop();
     IOReturn readPosition(uint64_t *dpibBytes, uint64_t *hostTime, uint64_t *generation);
@@ -56,9 +49,6 @@ public:
     void stop(IOService *provider) override;
     void free() override;
 
-    PlatformFamily getPlatformFamily() const { return platformFamily; }
-    const char *platformName() const;
-
 private:
     IOPCIDevice *pci {nullptr};
     IOMemoryMap *bar0 {nullptr};
@@ -68,23 +58,21 @@ private:
     IOWorkLoop *workLoop {nullptr};
     IOTimerEventSource *timer {nullptr};
 
-    PlatformFamily platformFamily {kPlatformUnknown};
     uint32_t pciId {0};
-    bool adlBootOnly {false}; // firmware-boot-only mode, never a capture profile
     bool msiCandidate {false};
     bool msiNhltMatch {false};
     bool matchMsiProfile();
     const char *msiGateReason {nullptr};
-    // 8.12). The MSI service is the Acer service parameterized by profile: both
-    // run startService/stopService/finishService with their DmicServiceScript,
-    // and both go through Lifecycle::clientStart/clientStop (Lifecycle.hpp).
-    // msiService is the opted-in on-demand DSP service (-tgldmicmsisvc);
-    // msiDspOwned tracks DSP ownership for the power-down. The MSI IPC3 script
-    // MsiDmic::ipc3ScriptAvailable is false performs NO DSP/HDA write and
-    // reports a pending state.
+    // msiService is the opted-in on-demand DSP service (-tgldmicmsisvc). It runs
+    // startService/stopService/finishService with the MSI DmicServiceScript and
+    // goes through Lifecycle::clientStart/clientStop (Lifecycle.hpp).
+    // msiDspOwned tracks DSP ownership for the power-down. A build whose MSI
+    // IPC3 script is not available (MsiDmic::ipc3ScriptAvailable false) performs
+    // no DSP/HDA write and reports a pending state.
     bool msiService {false};
-    // publishes read-only register state for hardware checks H1-H8. The write
-    // guard runs with HdaAccess::Policy::ReadOnly, so it cannot write anything.
+    // The MSI read-only observer (matched board without -tgldmicmsisvc) publishes
+    // register state. The write guard runs with HdaAccess::Policy::ReadOnly, so it
+    // cannot write anything.
     bool msiObserver {false};
     bool msiDspOwned {false};
     bool msiPendingLogged {false};
@@ -94,13 +82,7 @@ private:
     void finishMsiService();
     void reportMsiPending();  // publish the "pending IPC3 script" state (no DSP write)
     bool loaderQuarantined {false};
-    bool adlCapture {false};
-    bool adlService {false};
-    bool adlDspOwned {false};
-    bool startAcerService();
-    bool stopAcerService();
-    void finishAcerService();
-    // Profile-parameterized on-demand service (shared by Acer and MSI).
+    // On-demand service, parameterized by its IPC3 script (CaptureProfile.hpp).
     bool startService(const DmicServiceScript &s, bool dspOwned);
     bool stopService(const DmicServiceScript &s);
     void finishService(const DmicServiceScript &s, bool &dspOwned);
@@ -108,7 +90,6 @@ private:
     static IOReturn gatedPosition(OSObject *, void *, void *, void *, void *);
     bool captureOwned {false};
     bool captureQuarantined {false};
-    bool captureAcer();
 
     uint32_t numIn {0}, numOut {0}, numBidi {0};
     uint16_t gcapRaw {0};            // GCAP as read by tryInit; the MSI descriptors derive from it
@@ -116,7 +97,6 @@ private:
     uint32_t everRunning {0};        // bitmask: stream descriptors seen with RUN set
     uint32_t tagsSeen[32] {};        // last non-zero stream tag per descriptor
     uint32_t samples {0};
-    bool readDsp {false};
     bool ready {false};              // controller decoded + GCAP sane
     uint32_t badReads {0};
     OSArray *logRing {nullptr};      // last log lines, published as "Log" (IOLog may not reach `log show`)
@@ -145,9 +125,8 @@ private:
     void publish();
     static void timerFired(OSObject *owner, IOTimerEventSource *sender);
 
-    // ---- Phase 2: DSP boot (only with -tgldmicboot) ----
-    bool bootRequested {false};
-    bool keepRunning {false};
+    // ---- DSP boot (on a client start of the MSI service) ----
+    bool keepRunning {false};         // the service keeps the DSP up after a successful boot
     uint32_t bootState {0};           // 0 idle, 1 done ok, 2 failed
     uint32_t bootAttempts {0};        // boots since load; the per-change FSR trace runs on the first
     bool lastBootFailed {false};
@@ -202,16 +181,11 @@ private:
     char failReason[96] {};
     bool failureLatched() const;     // quarantine, or an MSI guard rejection: failed until reboot
     void noteStart(const Lifecycle::StartOutcome &o);
-    void setNoSnoop(bool on);
-    uint16_t savedDevc {0};
-    bool devcChanged {false};
+    void setNoSnoop(bool on);         // DEVC no-snoop: read and logged only, never written
     uint32_t capRetries {0};
-    bool regSnapTaken {false};
-    void snapshotRegs();
     bool prepareLoaderStream(uint32_t globalIndex, uint32_t tag, size_t fwBytes, uint32_t bdlEntries);
     bool releaseLoaderStream(uint32_t globalIndex);
     void gating(bool enable);
-    uint32_t targetCoreMask() const;
     bool corePowerUp();
     bool coreRun();
     void corePowerDown();
@@ -227,20 +201,12 @@ private:
     InterfaceInfo::Inputs interfaceInputs() const;   // member state -> InterfaceInfo (Capture.cpp)
     bool bootDsp();
 
-    // ---- Phase 3: DMIC capture test (only with -tgldmiccap, implies boot) ----
-    bool captureRequested {false};
+    // ---- Capture ----
     uint32_t capInIndex {6};
     uint32_t capStreamTag {7};
-    uint32_t bootDelaySec {20};      // boot arg tgldmicdelay=<s>, 10..170
     uint32_t captureState {0};        // 0 idle, 1 ok, 2 failed
     char captureResult[96] {};
     DmaBuffer ringBuf, ptBuf, capBdl;
-    OSData *capSnap {nullptr};         // 1 s of raw S32_LE 4ch 48 kHz audio, published as "CaptureSnapshot"
-    uint32_t chPeak[4] {}, chMeanAbs[4] {};
-    uint64_t capBytes {0};
-    static constexpr uint32_t kEnvMax = 100;
-    uint32_t env[kEnvMax] {};        // per-100 ms mean |x| of ch0
-    uint32_t envLen {0};
 
     bool ipcSend(const uint32_t *msg, uint32_t words, uint32_t *reply = nullptr, uint32_t replyWords = 0);
     void ackDspNotification();
@@ -250,13 +216,11 @@ private:
     void releaseCaptureBuffers();
     void releaseSessionBuffers();     // page table + BDL; the ring stays (the HAL maps it)
     bool pipelineStart();
-    void pipelineStop();
     bool dspAlive(bool logReason = false);
     void watchdog();
     uint32_t wdPm {0xFFFF}, wdGctl {0}, wdAdspcs {0}, wdTicks {0};
-    bool captureTest();
 
-    // ---- Phase 4 service state ----
+    // ---- Service state ----
     bool serviceMode {false};
     bool streaming {false};
     bool setupDone {false}, triggered {false};
@@ -285,7 +249,7 @@ private:
     // HDA driver's idle D3 cannot reset the DSP mid-stream, and IOKit lowers our power (and runs
     // the sleep handler) before the HDA driver changes the controller's power state.
     bool pmJoined {false};
-    IOService *pmParent {nullptr};    // the HDA driver (AppleHDAController / HDA-Universal / VoodooHDA), else the PCI device
+    IOService *pmParent {nullptr};    // the HDA driver object (AppleHDAController)
     uint32_t pmSearchTicks {0};
     bool resetLogged {false};
     void joinPowerParent();

@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Asaad Khan.
 // All rights reserved.
 // Part of AlderLakeAudio. See LICENSE and NOTICE at the repository root.
-// Pure, hardware-free capture lifecycle shared by every TGLDmic profile (legacy
-// 8.4, 8.12.
+// Pure, hardware-free capture lifecycle of the TGLDmic MSI service.
 //
 // The kext's gated entry points (TGLDmic::gatedStart / gatedStop in Capture.cpp)
 // run exactly this code: they build a GateIn, call Lifecycle::clientStart /
@@ -15,24 +14,24 @@
 // Reference counting is two-level:
 //   * the HAL (TGLDmicDriver StartIO/StopIO) counts CoreAudio IO clients and
 //     calls the kernel start on the first and the kernel stop on the last;
-//   * the kext counts user-client starts here (`clients`). The Acer and MSI
-//     on-demand services own one capture descriptor, so they admit one kernel
-//     client at a time (Gate::Busy); the legacy path admits several.
-// Either way the pipeline is brought up on the first start and torn down on the
-// last stop, and every failed bring-up rolls back to the idle state.
+//   * the kext counts user-client starts here (`clients`). The MSI on-demand
+//     service owns one capture descriptor, so it admits one kernel client at a
+//     time (Gate::Busy).
+// The pipeline is brought up on the first start and torn down on the last
+// stop, and every failed bring-up rolls back to the idle state.
 #pragma once
 #include <stdint.h>
 
 namespace Lifecycle {
 
 
-// 13.3). Until it exists the lifecycle must not power or program the DSP: no
-// partial or fabricated bring-up.
+// The MSI service may start only with its IPC3 script built in. Without it the
+// lifecycle must not power or program the DSP: no partial or fabricated bring-up.
 constexpr bool msiStartAllowed(bool ipc3ScriptAvailable) { return ipc3ScriptAvailable; }
 
 // --- Start gate: decided before any power hold, DSP, HDA or firmware access --
 enum class Gate : uint8_t {
-    Unsupported,   // not a service, or an Alder Lake board without an opted-in profile
+    Unsupported,   // not the opted-in MSI service
     PendingIpc3,
     NotReady,      // quarantined, controller not ready, or stream observation incomplete
     Busy,          // on-demand service already owned by another kernel client
@@ -41,8 +40,6 @@ enum class Gate : uint8_t {
 
 struct GateIn {
     bool serviceMode;            // a CoreAudio service is configured at all
-    bool alderLake;              // platformFamily == kPlatformAlderLake
-    bool acerService;            // Acer on-demand service (-tgldmicadlsvc)
     bool msiService;             // MSI on-demand service (-tgldmicmsisvc)
     bool ipc3ScriptAvailable;    // MsiDmic::ipc3ScriptAvailable
     bool quarantined;            // captureQuarantined || loaderQuarantined
@@ -54,11 +51,10 @@ struct GateIn {
 constexpr uint32_t kMinObservedSamples = 15;
 
 constexpr Gate startGate(const GateIn &in, uint32_t clients) {
-    if (!in.serviceMode || (in.alderLake && !in.acerService && !in.msiService)) return Gate::Unsupported;
-    if (in.msiService && !msiStartAllowed(in.ipc3ScriptAvailable)) return Gate::PendingIpc3;
-    const bool onDemand = in.acerService || in.msiService;
-    if (onDemand && (in.quarantined || !in.controllerReady || !in.observedEnough)) return Gate::NotReady;
-    if (onDemand && clients) return Gate::Busy;
+    if (!in.serviceMode || !in.msiService) return Gate::Unsupported;
+    if (!msiStartAllowed(in.ipc3ScriptAvailable)) return Gate::PendingIpc3;
+    if (in.quarantined || !in.controllerReady || !in.observedEnough) return Gate::NotReady;
+    if (clients) return Gate::Busy;
     return Gate::Proceed;
 }
 
@@ -74,6 +70,7 @@ constexpr Gate startGate(const GateIn &in, uint32_t clients) {
 //   void rollback()         rollback of a failed pipeline start (stop + idle)
 //   void finish()           last-client teardown: stop pipeline/DMA, idle DSP
 // The kext passes SleepWake::Guard<ServiceOps> (SleepWake.hpp), which adds the
+// sleep/wake rules to these steps.
 enum class StartResult : uint8_t {
     NotStarted,      // refused by the gate; nothing touched
     Joined,          // pipeline already streaming; refcount raised only
@@ -85,7 +82,7 @@ enum class StartResult : uint8_t {
 
 // A failed bring-up always rolls back. Every failure branch is reached only
 // when no stream is running: either this is the first client, or earlier
-// clients are still counted but their stream was torn down by a power loss
+// clients are still counted but their stream was torn down by a power loss.
 template <class Ops>
 StartResult start(Ops &ops, uint32_t &clients) {
     if (clients++ > 0 && ops.streaming()) return StartResult::Joined;
@@ -108,6 +105,7 @@ StartResult start(Ops &ops, uint32_t &clients) {
 struct StartOutcome { Gate gate; StartResult result; };
 
 // Gate first; on refusal no Ops method is called, so a pending MSI start makes
+// no hardware access.
 template <class Ops>
 StartOutcome clientStart(Ops &ops, const GateIn &in, uint32_t &clients) {
     const Gate g = startGate(in, clients);

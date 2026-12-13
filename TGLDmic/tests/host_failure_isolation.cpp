@@ -53,7 +53,7 @@ constexpr uint32_t kSpib6 = kSpb + 0x08 + 0x08 * kCap, kSpib15 = kSpb + 0x08 + 0
 constexpr uint32_t kEm2 = 0x1030;
 constexpr uint32_t kSd6 = 0x80 + 0x20 * kCap, kSd15 = 0x80 + 0x20 * kLdr;
 constexpr uint32_t kFwBytes = 525056 - 768;
-// Acer IPC3 script sizes (setup 20, start 1, stop 2, teardown 8) stand in for
+// MSI IPC3 script sizes (setup 20, start 1, stop 2, teardown 8; MsiDmicProfile.hpp).
 constexpr uint32_t kSetupMsgs = 20, kStartMsgs = 1, kStopMsgs = 2, kTeardownMsgs = 8;
 constexpr uint32_t CPA0 = 1u << 24, SPA0 = 1u << 16, CSTALL0 = 1u << 8, CRST0 = 1u;
 static_assert(HdaAccess::captureIndex(kGcap) == kCap && HdaAccess::loaderIndex(kGcap) == kLdr &&
@@ -548,7 +548,7 @@ struct Dmic {
         bool dspPowered() const { return d.dspOwned || d.keepRunning || d.gating.off; }
     };
     Lifecycle::GateIn gateIn() const {
-        return Lifecycle::GateIn{true, true, false, true, true, captureQuarantined || loaderQuarantined, !hw.d3, true};
+        return Lifecycle::GateIn{true, true, true, captureQuarantined || loaderQuarantined, !hw.d3, true};
     }
     // TGLDmic::gatedStart + noteStart: one explicit client start.
     Lifecycle::StartOutcome start() {
@@ -717,15 +717,15 @@ void testPreService() {
         void finish() { ++calls; }
     } none;
     uint32_t clients = 0;
-    const Lifecycle::GateIn unmatched {true, true, false, false, false, false, true, true};   // ADL, no profile
+    const Lifecycle::GateIn unmatched {true, false, false, false, true, true};   // no MSI service
     assert(Lifecycle::clientStart(none, unmatched, clients).gate == Gate::Unsupported && none.calls == 0);
-    const Lifecycle::GateIn observer {false, true, false, false, false, false, true, true};
+    const Lifecycle::GateIn observer {false, false, false, false, true, true};
     assert(Lifecycle::clientStart(none, observer, clients).gate == Gate::Unsupported && none.calls == 0);
-    const Lifecycle::GateIn pending {true, true, false, true, false, false, true, true};    // MSI service, no IPC3 script
+    const Lifecycle::GateIn pending {true, true, false, false, true, true};    // MSI service, no IPC3 script
     assert(Lifecycle::clientStart(none, pending, clients).gate == Gate::PendingIpc3 && none.calls == 0);
     // passes the gate (and then runs the bring-up tested below).
     static_assert(MsiDmic::ipc3ScriptAvailable, "shipped MSI profile carries the IPC3 script");
-    const Lifecycle::GateIn shipped {true, true, false, true, MsiDmic::ipc3ScriptAvailable, false, true, true};
+    const Lifecycle::GateIn shipped {true, true, MsiDmic::ipc3ScriptAvailable, false, true, true};
     assert(Lifecycle::startGate(shipped, 0) == Gate::Proceed);
     const HdaAccess::Layout ro {HdaAccess::Policy::ReadOnly, kBarLen, kGcap, kPp, kSpb, kMl};
     for (uint32_t o = 0; o + 4 <= kBarLen; o += 4) assert(!HdaAccess::bar0WriteAllowed(ro, o, 4, 0, 0));
@@ -776,7 +776,7 @@ void testAnalogStaysEnabled() {
 
 void testBoundsAndStatus() {
     using namespace FailureIsolation;
-    static_assert(startFitsBudget(kSetupMsgs, kStartMsgs, kStopMsgs, kTeardownMsgs), "Acer-size start bound");
+    static_assert(startFitsBudget(kSetupMsgs, kStartMsgs, kStopMsgs, kTeardownMsgs), "MSI-size start bound");
     constexpr uint32_t msiSetup = sizeof(MsiDmic::setup) / sizeof(MsiDmic::setup[0]),
                        msiStart = sizeof(MsiDmic::start) / sizeof(MsiDmic::start[0]),
                        msiStop = sizeof(MsiDmic::stop) / sizeof(MsiDmic::stop[0]),
@@ -787,7 +787,7 @@ void testBoundsAndStatus() {
                   "the fault model replays the MSI script's message counts");
     assert(bootWorstUs() == 2u * 50000u + 50000u + 500000u + 300000u + 3000000u + 1000u + 1000000u + 20000u +
                             Lifecycle::dmaStopWorstUs() + 100000u);
-    assert(startWorstUs(20, 1, 2, 8) == 23938700u);   // 23.9 s nominal, Acer-size script
+    assert(startWorstUs(20, 1, 2, 8) == 23938700u);   // 23.9 s nominal, MSI-size script
     assert(startFitsBudget(20, 1, 2, 8) && !startFitsBudget(40, 1, 2, 8));   // the bound has teeth
     static_assert(kAttemptsPerStart == 1, "one attempt per explicit start");
     Status s;

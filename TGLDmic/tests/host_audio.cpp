@@ -14,20 +14,14 @@ int main() {
     assert(!EnhancedAudio::readableWindow(299,128,300,8192,256));
     assert(!EnhancedAudio::readableWindow(1,128,9000,8192,256));
     assert(!EnhancedAudio::readableWindow(UINT64_MAX,1,100,8192,256));
-    assert(validGeometry(1,65536,4));
+    // Only the 2ch / 8-byte / 64 KiB ring the kext delivers.
     assert(validGeometry(2,65536,8));
-    assert(validGeometry(4,65536,16));
+    assert(!validGeometry(1,65536,4));
+    assert(!validGeometry(4,65536,16));
     assert(!validGeometry(3,65536,12));
     assert(!validGeometry(2,65536,16));
-    float o[2];
-    int32_t mono[] = {1073741824};
-    stereo(mono,1,1,1,o); assert(o[0]==.5f && o[1]==.5f);
-    int32_t dual[] = {1073741824,-1073741824};
-    stereo(dual,2,2,1,o); assert(o[0]==.5f && o[1]==-.5f);
-    int32_t quad[] = {0,0,1073741824,-1073741824};
-    stereo(quad,4,1,1,o); assert(o[0]==.5f && o[1]==-.5f);
-    stereo(quad,4,2,1,o); assert(o[0]==.25f && o[1]==-.25f);
-    stereo(dual,2,0,4,o); assert(o[0]==1.f && o[1]==-1.f);
+    assert(!validGeometry(2,32768,8));
+    assert(!validGeometry(0,65536,0));
 
     // Range 0..+36 dB, default +12 dB, scalar linear in dB.
     assert(kVolumeMinDB == 0.f && kVolumeMaxDB == 36.f && kVolumeDefaultDB == 12.f);
@@ -55,8 +49,8 @@ int main() {
     // Muted HAL gain silences the S32 copy; 0 dB passes samples unchanged.
     int32_t s32[2];
     int32_t loud[] = {INT32_MAX, INT32_MIN};
-    stereoS32(loud, 2, 0, planGain(30.f, true, false).halGain, s32); assert(s32[0] == 0 && s32[1] == 0);
-    stereoS32(loud, 2, 0, planGain(0.f, false, false).halGain, s32); assert(s32[0] == INT32_MAX && s32[1] == INT32_MIN);
+    stereoS32(loud, planGain(30.f, true, false).halGain, s32); assert(s32[0] == 0 && s32[1] == 0);
+    stereoS32(loud, planGain(0.f, false, false).halGain, s32); assert(s32[0] == INT32_MAX && s32[1] == INT32_MIN);
     // Randomized: scalar <-> dB round trip, monotonic, gain finite and within 1..63.1 for every finite input.
     uint32_t x = 12345;
     float prevDb = -1.f;

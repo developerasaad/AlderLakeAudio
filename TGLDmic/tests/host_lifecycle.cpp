@@ -49,47 +49,39 @@ struct Rig {
     bool isIdle() const { return !dma && !dspOn && !dspOwned && !powerHeld; }
 };
 
-enum class Prof { Legacy, Acer, MsiReady, MsiPending };
-
+// MsiReady: the shipped MSI service. MsiPending: a build without the IPC3
+// script. Observer: a matched board without -tgldmicmsisvc (no service).
+enum class Prof { MsiReady, MsiPending, Observer };
 GateIn gateFor(Prof p) {
     GateIn in {};
-    in.serviceMode = true;
-    in.alderLake = p != Prof::Legacy;
-    in.acerService = p == Prof::Acer;
-    in.msiService = p == Prof::MsiReady || p == Prof::MsiPending;
-    in.ipc3ScriptAvailable = p == Prof::MsiReady;
+    in.serviceMode = p != Prof::Observer;
+    in.msiService = p != Prof::Observer;
+    in.ipc3ScriptAvailable = p != Prof::MsiPending;
     in.quarantined = false;
     in.controllerReady = true;
     in.observedEnough = true;
     return in;
 }
-
 bool same(const std::vector<Ev> &a, std::initializer_list<Ev> b) {
     return a == std::vector<Ev>(b);
 }
 
 void testGate() {
     assert(kMinObservedSamples == 15);
-    GateIn in = gateFor(Prof::Legacy);
-    assert(startGate(in, 0) == Gate::Proceed);
-    assert(startGate(in, 3) == Gate::Proceed);          // legacy path admits several clients
-    in.serviceMode = false;
+    // No service: the observer, and a service flag without the MSI service.
+    GateIn in = gateFor(Prof::Observer);
     assert(startGate(in, 0) == Gate::Unsupported);
-
-    // Alder Lake without an opted-in profile (PCI-only observer).
-    in = gateFor(Prof::Acer); in.acerService = false;
+    in = gateFor(Prof::MsiReady); in.serviceMode = false;
     assert(startGate(in, 0) == Gate::Unsupported);
-
-    // Acer service: unchanged rules.
-    in = gateFor(Prof::Acer);
+    in = gateFor(Prof::MsiReady); in.msiService = false;
+    assert(startGate(in, 0) == Gate::Unsupported);
+    // MSI service: one kernel client, only when ready.
+    in = gateFor(Prof::MsiReady);
     assert(startGate(in, 0) == Gate::Proceed);
     assert(startGate(in, 1) == Gate::Busy);
     in.quarantined = true;      assert(startGate(in, 0) == Gate::NotReady);
-    in = gateFor(Prof::Acer); in.controllerReady = false; assert(startGate(in, 0) == Gate::NotReady);
-    in = gateFor(Prof::Acer); in.observedEnough = false;  assert(startGate(in, 0) == Gate::NotReady);
-    in = gateFor(Prof::Acer); in.ipc3ScriptAvailable = false;   // MSI flag never affects Acer
-    assert(startGate(in, 0) == Gate::Proceed);
-
+    in = gateFor(Prof::MsiReady); in.controllerReady = false; assert(startGate(in, 0) == Gate::NotReady);
+    in = gateFor(Prof::MsiReady); in.observedEnough = false;  assert(startGate(in, 0) == Gate::NotReady);
     // MSI: the pending guard is checked before readiness/busy, so the refusal
     // is always reported as "pending IPC3 script".
     in = gateFor(Prof::MsiPending);
@@ -158,19 +150,21 @@ void testBringUpOrder() {
     assert(clients == 0 && same(rig.ev, {Ev::Finish}) && rig.isIdle());
     assert(clientStop(rig, clients) == StopResult::NotRunning);
 
-    // Firmware already running (e.g. Acer DSP left up): no second boot.
+    // Firmware already running (DSP left up): no second boot.
     Rig up; up.fwAlreadyRunning = true; clients = 0;
-    assert(clientStart(up, gateFor(Prof::Acer), clients).result == StartResult::Streaming);
+    assert(clientStart(up, gateFor(Prof::MsiReady), clients).result == StartResult::Streaming);
     assert(same(up.ev, {Ev::PowerUp, Ev::FwRunning, Ev::Claim, Ev::Pipeline}));
 }
 
-// Refcount: start on the first client, stop on the last (legacy multi-client).
+// Refcount of the Lifecycle::start / clientStop templates: start on the first
+// client, stop on the last. The MSI gate admits one kernel client (Busy), so
+// this drives Lifecycle::start directly to cover its refcount.
 void testRefcount() {
     for (uint32_t n = 1; n <= 8; ++n) {
         Rig rig; uint32_t clients = 0;
         for (uint32_t i = 0; i < n; ++i) {
-            StartOutcome o = clientStart(rig, gateFor(Prof::Legacy), clients);
-            assert(o.result == (i == 0 ? StartResult::Streaming : StartResult::Joined));
+            StartResult r = Lifecycle::start(rig, clients);
+            assert(r == (i == 0 ? StartResult::Streaming : StartResult::Joined));
         }
         assert(clients == n && rig.bringUps == 1);
         for (uint32_t i = 0; i < n; ++i) {
@@ -186,7 +180,7 @@ void testRefcount() {
 void testRollback() {
     {
         Rig rig; rig.failPower = true; uint32_t clients = 0;
-        assert(clientStart(rig, gateFor(Prof::Acer), clients).result == StartResult::PowerFailed);
+        assert(clientStart(rig, gateFor(Prof::MsiReady), clients).result == StartResult::PowerFailed);
         assert(clients == 0 && same(rig.ev, {Ev::PowerUp, Ev::ReleasePower}) && rig.isIdle());
     }
     {
@@ -205,9 +199,9 @@ void testRollback() {
     {
         // Recovery: after a rollback the next request performs a clean bring-up.
         Rig rig; rig.failPipeline = true; uint32_t clients = 0;
-        clientStart(rig, gateFor(Prof::Acer), clients);
+        clientStart(rig, gateFor(Prof::MsiReady), clients);
         rig.failPipeline = false; rig.ev.clear();
-        assert(clientStart(rig, gateFor(Prof::Acer), clients).result == StartResult::Streaming);
+        assert(clientStart(rig, gateFor(Prof::MsiReady), clients).result == StartResult::Streaming);
         assert(same(rig.ev, {Ev::PowerUp, Ev::FwRunning, Ev::Boot, Ev::Claim, Ev::Pipeline}));
         assert(clientStop(rig, clients) == StopResult::TornDown && rig.isIdle());
     }
@@ -235,7 +229,7 @@ void testBoundedStop() {
 void testRandomSequences() {
     uint64_t seed = 0x8A1BDA2ULL;
     auto next = [&seed]() { seed = seed * 6364136223846793005ULL + 1442695040888963407ULL; return (uint32_t)(seed >> 33); };
-    const Prof profs[] = {Prof::Legacy, Prof::Acer, Prof::MsiReady, Prof::MsiPending};
+    const Prof profs[] = {Prof::MsiReady, Prof::MsiPending, Prof::Observer};
     unsigned runs = 0;
     for (Prof p : profs) {
         for (int trial = 0; trial < 300; ++trial) {
@@ -259,13 +253,13 @@ void testRandomSequences() {
                 assert((clients == 0) == rig.isIdle());
                 assert(clients == 0 || rig.streaming());
                 assert(rig.bringUps - rig.tearDowns == (clients ? 1u : 0u));
-                if (p != Prof::Legacy) assert(clients <= 1);
-                if (p == Prof::MsiPending) assert(rig.ev.empty() && clients == 0);
+                assert(clients <= 1);
+                if (p != Prof::MsiReady) assert(rig.ev.empty() && clients == 0);
                 ++runs;
             }
         }
     }
-    assert(runs == 4u * 300u * 60u);
+    assert(runs == 3u * 300u * 60u);
 }
 
 // Model of the kext's user-client accounting (TGLDmic::gatedClientOpened /
@@ -514,7 +508,7 @@ int main() {
     testFragmentedAllocationCycles();
     std::printf("host_lifecycle: all lifecycle checks passed "
                 "(gate, shipped MSI proceeds: 50 sessions, no-script pending guard, order, refcount, rollback, "
-                "2 s stop budget, 72000 random steps, "
+                "2 s stop budget, 54000 random steps, "
                 "ring release on the last close: 50 sessions + 20000 random steps)\n");
     return 0;
 }

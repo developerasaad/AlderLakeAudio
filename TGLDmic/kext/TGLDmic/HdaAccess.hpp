@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Asaad Khan.
 // All rights reserved.
 // Part of AlderLakeAudio. See LICENSE and NOTICE at the repository root.
-// Pure, hardware-free rules for sharing the HDA controller with AppleHDA
-// "DMIC-safe set" of evidence/hda-resource-audit.md section 5.
+// Pure, hardware-free rules for sharing the HDA controller with AppleHDA: the
+// "DMIC-safe set" of the project's HDA resource audit (section 5; the audit
+// items K1-K13 are cited below).
 //
 // The kext uses this header three ways:
 //   * descriptor selection for the MSI profile: exactly one capture descriptor
@@ -160,9 +161,8 @@ constexpr bool changesOnly(uint32_t before, uint32_t after, uint32_t mask) {
 
 // ---- Write guard ------------------------------------------------------------
 enum class Policy : uint8_t {
-    Shared,     // Acer and legacy TGL/CML paths: denylist only (behaviour unchanged)
     Strict,     // MSI capture service: allowlist = the audit's DMIC-safe set
-    ReadOnly,   // MSI observer: no write at all
+    ReadOnly,   // MSI observer and an unmatched board: no write at all
 };
 struct Layout {
     Policy policy;
@@ -208,11 +208,6 @@ constexpr bool bar0WriteAllowed(const Layout &l, uint32_t off, uint32_t width, u
     if (ppctl && overlaps(off, width, ppctl, 4) && !exact(off, width, ppctl, 4)) return false;
     if (overlaps(off, width, kEm2, 4) && !exact(off, width, kEm2, 4)) return false;
     if (exact(off, width, kEm2, 4)) return changesOnly(current, value, kEm2L1sen);  // K11
-    if (l.policy == Policy::Shared) {
-        // GPROCEN and PIE are never the driver's (K8); PROCEN bits are.
-        if (exact(off, width, ppctl, 4)) return changesOnly(current, value, kProcenMask);
-        return true;
-    }
     // Strict: allowlist.
     const uint32_t cap = captureIndex(l.gcap), ldr = loaderIndex(l.gcap), own = allowedStreamMask(l.gcap);
     bool matched = false;
@@ -230,14 +225,12 @@ constexpr bool bar0WriteAllowed(const Layout &l, uint32_t off, uint32_t width, u
     return false;   // GTS, other descriptors, PPCH/PPSTS, D0I3C, DPIB, vendor block ...
 }
 
-// PCI configuration writes. Only the DSP gating bits (and, outside Strict, the
-// DEVC no-snoop bit) may change; Command, PMCSR and everything else never.
+// PCI configuration writes. Only the DSP gating bits may change; DEVC (K12),
+// Command, PMCSR and everything else never.
 constexpr bool pciWriteAllowed(Policy p, uint32_t off, uint32_t width, uint32_t value, uint32_t current) {
     if (p == Policy::ReadOnly) return false;
     if (off == kPciPgctl && width == 4) return changesOnly(current, value, kPciPgctlAdsppgd);
     if (off == kPciCgctl && width == 4) return changesOnly(current, value, kPciCgctlAdspdcge);
-    if (off == kPciDevc && width == 2)                                           // K12
-        return p == Policy::Shared && changesOnly(current & 0xFFFFu, value & 0xFFFFu, kPciDevcNsnpen);
     return false;
 }
 

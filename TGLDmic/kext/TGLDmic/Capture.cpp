@@ -2,13 +2,12 @@
 // TGLDmic contributors. BSD-3-Clause; see TGLDmic/LICENSE.
 // Modifications: Copyright (c) 2026 Asaad Khan. All rights reserved.
 // See LICENSE and NOTICE at the repository root.
-// Phase 3: replay the Linux SOF IPC3 sequence for PCM 6 "DMIC" (pipeline 10) and capture 1 s
-// of 4-channel 48 kHz S32_LE audio from the internal mic array into an OSData snapshot.
+// The MSI on-demand capture service: replay the MSI SOF IPC3 sequence for PCM 6 "DMIC"
+// (pipeline 10) and stream 2-channel 48 kHz S32_LE audio into the ring the HAL maps.
 // Host side mirrors Linux hda_dsp_stream_hw_params() + hda_dsp_pcm_trigger(); all polled.
 #include "TGLDmic.hpp"
 #include "Regs.hpp"
 #include "IpcReplay.hpp"
-#include "AcerDmicProfile.hpp"
 #include "MsiDmicProfile.hpp"
 #include "CaptureProfile.hpp"
 #include "EnhancedChecks.hpp"
@@ -22,13 +21,8 @@
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 
 namespace {
-constexpr uint32_t SD_CTL_INT_MASK = 0x1C;
 constexpr uint32_t VS_DPIB_BASE = 0x1084, VS_DPIB_STRIDE = 0x20;
 constexpr uint32_t RING_BYTES = 0x10000, PERIOD_BYTES = 0x4000, PAGES = RING_BYTES / 4096;
-constexpr uint16_t FMT_48K_32BIT_4CH = 0x0043;       // BASE 48k, BITS=100 (32), CHAN=3
-constexpr uint32_t FRAME_BYTES = 16;                  // 4 ch x 4 bytes
-constexpr uint32_t SNAPSHOT_BYTES = 48000 * FRAME_BYTES; // 1 s
-constexpr uint32_t CAPTURE_SECONDS = 8, ENV_STEP_BYTES = 4800 * FRAME_BYTES; // envelope: 100 ms steps
 }
 
 void TGLDmic::capFail(const char *what, uint32_t value) {
@@ -80,20 +74,19 @@ bool TGLDmic::ipcSend(const uint32_t *msg, uint32_t words, uint32_t *reply, uint
 
 bool TGLDmic::replay(const IpcMsg *list, uint32_t count, const char *phase) {
     for (uint32_t i = 0; i < count; i++) {
-        // between messages when system sleep is waiting for the gate. The
-        // caller then rolls back, and the sleep handler finds nothing to undo.
+        // A start stops between messages when system sleep is waiting for the
+        // gate. The caller then rolls back, and the sleep handler finds nothing to undo.
         if (startInFlight && powerLossPending) { capFail("system sleep requested during start", i); return false; }
         const IpcMsg &m = list[i];
         uint32_t buf[64];
         if (!m.data || m.words < 2 || m.words > COUNT(buf) || !Enhanced::ipcRequest(m.words, m.data[0]) || m.data[1] != m.cmd || (m.patch == kPatchPcmParams && m.words <= kPcmParamPeriod)) { capFail("IPC message too large", m.words); return false; }
         memcpy(buf, m.data, m.words * 4);
         uint32_t reply[5] {};
-        // Runtime fields of STREAM_PCM_PARAMS from the active profile's geometry
+        // Runtime fields of STREAM_PCM_PARAMS from the MSI geometry
         // (CaptureProfile::patchPcmParams, host-tested): page table (below 4 GB,
         // checked in prepareCaptureStream), pages, ring, tag | channels, period.
         if (m.patch == kPatchPcmParams &&
-            !CaptureProfile::patchPcmParams(buf, m.words, CaptureProfile::geometry(CaptureProfile::kind(adlCapture, msiService)),
-                                            (uint32_t)ptBuf.iova, capStreamTag)) {
+            !CaptureProfile::patchPcmParams(buf, m.words, CaptureProfile::kMsi, (uint32_t)ptBuf.iova, capStreamTag)) {
             capFail("PCM_PARAMS patch refused (stream tag)", capStreamTag); return false;
         }
         if (!ipcSend(buf, m.words, reply, 5)) {
@@ -115,6 +108,7 @@ bool TGLDmic::prepareCaptureStream(uint32_t idx, uint32_t tag) {
         capFail("invalid DMA range or stream", idx); return false;
     }
     uint32_t sd = sdOffset(idx);
+    // Scatter-gather ring, as Linux does (sound/soc/sof/intel: the host
     // PCM buffers are SNDRV_DMA_TYPE_DEV_SG). Page table for the DSP host
     // component: one 20-bit PFN per ring page, packed 2.5 bytes each
     // (snd_sof_create_page_table); BDL: one entry per contiguous run within each
@@ -137,9 +131,8 @@ bool TGLDmic::prepareCaptureStream(uint32_t idx, uint32_t tag) {
     // FailureIsolation::claimCapture, same register order as the base: PROCEN
     // (decouple -> DSP), SPIBE off for capture, stop/reset, then the ring BDL.
     // The claim records each change; FailureIsolation::releaseBits restores it.
-    // Format: the active profile's SD_FMT (CaptureProfile::geometry): Acer and
-    // MSI 2ch S32_LE 0x0041 (MsiDmic::hdaFormat), legacy 4ch S32_LE 0x0043.
-    const uint16_t fmt = CaptureProfile::geometry(CaptureProfile::kind(adlCapture, msiService)).hdaFormat;
+    // Format: the MSI SD_FMT, 2ch S32_LE 0x0041 (MsiDmic::hdaFormat).
+    const uint16_t fmt = CaptureProfile::kMsi.hdaFormat;
     HdaRegs r = regs();
     if (!FailureIsolation::claimCapture(r, hdaCaps(), capClaim, idx, tag, RING_BYTES, fmt,
                                         (uint16_t)(cb.entries - 1), capBdl.iova)) {
@@ -153,12 +146,12 @@ bool TGLDmic::prepareCaptureStream(uint32_t idx, uint32_t tag) {
 
 // The ring lives while a user client is open: the HAL maps it (ringMemory)
 // before each kernel start and unmaps it after the kernel stop, then closes its
-// and the BDL are per session: released when a session ends or a start fails
-// nothing but the ring.
+// user client (Lifecycle::releaseBuffersOnClose). The page table and the BDL
+// are per session: released when a session ends or a start fails.
+// The ring is scatter-gather below 4 GB (16 pages, each at worst its own
 // page), the page table and the BDL are one page each; nothing needs a
-// multi-page physically contiguous run, so a fragmented low memory no longer
-// refuses a start. The HAL's mapping of the ring is unchanged (same
-// IOBufferMemoryDescriptor type, size and read-only map).
+// multi-page physically contiguous run, so a fragmented low memory does not
+// refuse a start. The HAL maps the ring read-only.
 static_assert(DmaSg::worstEntries(RING_BYTES, PERIOD_BYTES) <= DmaSg::kMaxEntries &&
               PAGES <= DmaSg::kMaxSegments, "a fully scattered ring fits one BDL");
 bool TGLDmic::ensureCaptureBuffers() {
@@ -197,69 +190,13 @@ bool TGLDmic::dspAlive(bool logReason) {
 
 // Host stream prepare + IPC setup + host DMA run + IPC trigger start (hda_dsp_pcm_hw_params/trigger order)
 bool TGLDmic::pipelineStart() {
-    if (platformFamily == kPlatformAlderLake) {
-        if (adlService) return startAcerService();
-        if (msiService) return startMsiService();
-        return false;
-    }
-    if (streaming) return true;
-    if (captureQuarantined || loaderQuarantined) { capFail("capture or loader quarantined earlier; reboot required", 0); return false; }
-    const uint32_t idx = capInIndex, sd = sdOffset(idx);
-    // Refuse only if the HDA driver itself is running this descriptor right now (RUN set while it is
-    // still coupled to the link). A past observation is not enough: it may have been our own stream.
-    if ((r32(sd) & HDA::SD_CTL_RUN) && !(r32(ppOffset + HDA::PP_PPCTL) & (1u << idx))) {
-        char failMsg[64];
-        snprintf(failMsg, sizeof(failMsg), "input stream %u in use by HDA driver", idx);
-        capFail(failMsg, idx); return false;
-    }
-    everRunning &= ~(1u << idx);
-    if (!ensureCaptureBuffers()) { capFail("DMA alloc", 0); return false; }
-    bzero(ringBuf.virt, ringBuf.size);
-    if (!prepareCaptureStream(idx, capStreamTag)) { pipelineStop(); return false; }   // releases a partial claim
-    if (!replay(kIpc_setup, COUNT(kIpc_setup), "setup")) { pipelineStop(); return false; }
-    setupDone = true;
-    w32(sd, r32(sd) | HDA::SD_CTL_RUN | SD_CTL_INT_MASK);
-    uint32_t v;
-    bool fifoReady = pollHda(sd, 0x20000000, 0x20000000, 5000, &v);
-    LOG("cap: host DMA running, CTL 0x%08x (FIFORDY %s)", v, fifoReady ? "yes" : "no");
-    if (!replay(kIpc_start, COUNT(kIpc_start), "start")) { pipelineStop(); return false; }
-    triggered = true;
-    streaming = true;
-    generation++;
-    return true;
+    return msiService ? startMsiService() : false;
 }
 
-// IPC trigger stop, host DMA stop, PCM free, free widgets, release the descriptor (hda_dsp_pcm_trigger/hw_free)
-void TGLDmic::pipelineStop() {
-    if (adlService) { stopAcerService(); return; }
-    if (msiService) { stopMsiService(); return; }
-    // (the base also wrote the configured descriptor when nothing was claimed).
-    if (!capClaim.active() || capClaim.stuck) { triggered = setupDone = streaming = false; return; }
-    const uint32_t idx = capClaim.index, sd = sdOffset(idx);
-    if (triggered && dsp) replay(kIpc_stop, 1, "stop");
-    w32(sd, r32(sd) & ~(HDA::SD_CTL_RUN | SD_CTL_INT_MASK));
-    pollHda(sd, HDA::SD_CTL_RUN, 0, 5000);
-    if (setupDone && dsp) {
-        if (triggered) replay(kIpc_stop + 1, COUNT(kIpc_stop) - 1, "pcm-free");
-        replay(kIpc_teardown, COUNT(kIpc_teardown), "teardown");
-    }
-    if (streamStopReset(sd)) {
-        HdaRegs r = regs();
-        FailureIsolation::releaseBits(r, hdaCaps(), capClaim);    // BDL, tag, SPIBE, PROCEN back (own bits)
-    } else {
-        // The engine did not stop: keep its programming and memory (quarantine, until reboot).
-        capClaim.stuck = true;
-        captureQuarantined = true;
-        capFail("capture DMA stop/reset failed; reboot required, DMA retained", idx);
-    }
-    triggered = setupDone = streaming = false;
-}
-
-// ---------------- Phase 4 service API ----------------
-// Lifecycle.hpp adapter: each Ops step is the hardware helper the gated entry
-// points always used, dispatched by profile (Acer service, MSI service, legacy).
-// The ordering, refcount and rollback live in Lifecycle::start / clientStop and
-// are host-tested (tests/host_lifecycle.cpp).
+// ---------------- Service API ----------------
+// Lifecycle.hpp adapter: each Ops step is the hardware helper of the MSI
+// service. The ordering, refcount and rollback live in Lifecycle::start /
+// clientStop and are host-tested (tests/host_lifecycle.cpp).
 struct TGLDmic::ServiceOps {
     TGLDmic *self;
     bool powered {false};
@@ -279,11 +216,10 @@ struct TGLDmic::ServiceOps {
         return self->bootDsp();
     }
     // bootDsp already powered the DSP down and restored the gating bits, also
-    // every case, so a failed boot never keeps AppleHDAController from idling
-    // (the base kept it when the loader was quarantined).
+    // after a quarantine. The power request is dropped in every case, so a
+    // failed boot never keeps AppleHDAController from idling.
     void abandonBoot() { self->keepRunning = false; self->releasePower(); }
     void claimDsp() {
-        if (self->adlService) self->adlDspOwned = true;
         if (self->msiService) self->msiDspOwned = true;
     }
     // The setup/start replay stops between IPC messages if system sleep is
@@ -298,28 +234,23 @@ struct TGLDmic::ServiceOps {
     bool powerLossPending() const { return self->powerLossPending; }
     bool captureActive() const { return self->captureActive(); }
     bool dspPowered() const {
-        return self->adlDspOwned || self->msiDspOwned || self->keepRunning || self->gatingState.off;
+        return self->msiDspOwned || self->keepRunning || self->gatingState.off;
     }
-    // Ignores the client refcount. Acer/MSI: stopService (trigger-stop, DMA
-    // stop/reset, PCM_FREE + teardown, descriptor/PROCEN/SPIB release).
-    // Legacy: pipelineStop (same order). Every wait is a bounded poll
-    // (SleepWake::quiesceWorstUs). A quarantined DMA is left alone, as in
-    // gatedShutdown: the base never touches suspect DMA again.
+    // Ignores the client refcount: stopService (trigger-stop, DMA stop/reset,
+    // PCM_FREE + teardown, descriptor/PROCEN/SPIB release). Every wait is a
+    // bounded poll (SleepWake::quiesceWorstUs). A quarantined DMA is left
+    // alone, as in gatedShutdown: suspect DMA is never touched again.
     void stopCapture() {
         if (self->captureQuarantined || self->loaderQuarantined) {
             self->LOG("sleep: capture DMA quarantined earlier - not touched");
-        } else if (self->adlService) {
-            self->stopAcerService();
         } else if (self->msiService) {
             self->stopMsiService();
-        } else if (self->streaming || self->setupDone) {
-            self->pipelineStop();
         }
         if (self->captureQuarantined || self->loaderQuarantined) FailureIsolation::recordLatch(self->failState);
         self->streaming = false;
     }
-    // Lowest DSP power state the base supports: core 0 stalled, reset and
-    // unpowered (CPA clear), gating bits restored, DEVC handed back.
+    // Lowest DSP power state supported: core 0 stalled, reset and unpowered
+    // (CPA clear). The DSP is only touched while the controller is reachable,
     // and the gating bits go back in every case (PCI config is reachable in
     // D3hot; EM2 is skipped when it reads all-ones).
     void powerDownDsp() {
@@ -335,9 +266,9 @@ struct TGLDmic::ServiceOps {
         }
         self->gating(true);
         self->setNoSnoop(false);
-        self->adlDspOwned = self->msiDspOwned = false;
+        self->msiDspOwned = false;
         self->keepRunning = false;
-        if (self->adlService || self->msiService) self->bootState = 0;
+        if (self->msiService) self->bootState = 0;
     }
     void invalidateStream() {
         self->streaming = false;
@@ -345,24 +276,16 @@ struct TGLDmic::ServiceOps {
         if (self->ringBuf.virt) { bzero(self->ringBuf.virt, self->ringBuf.size); self->ringBuf.sync(); }
     }
     void rollback() {
-        if (self->adlService) self->finishAcerService();
-        else if (self->msiService) self->finishMsiService();
-        else { self->corePowerDown(); self->gating(true); self->keepRunning = false; self->releasePower(); }
+        if (self->msiService) self->finishMsiService();
     }
     void finish() {
-        if (self->adlService) { self->finishAcerService(); return; }
-        if (self->msiService) { self->finishMsiService(); return; }
-        if (self->streaming || self->setupDone) self->pipelineStop();
-        self->corePowerDown();
-        self->gating(true);
-        self->keepRunning = false;
-        self->releasePower();
+        if (self->msiService) self->finishMsiService();
     }
 };
 
 Lifecycle::GateIn TGLDmic::lifecycleGate() const {
     return Lifecycle::GateIn{
-        serviceMode, platformFamily == kPlatformAlderLake, adlService, msiService,
+        serviceMode, msiService,
         MsiDmic::ipc3ScriptAvailable, captureQuarantined || loaderQuarantined, ready,
         samples >= Lifecycle::kMinObservedSamples,
     };
@@ -383,7 +306,7 @@ IOReturn TGLDmic::gatedStart(OSObject *o, void *, void *, void *, void *) {
     switch (out.gate) {
         case Lifecycle::Gate::Unsupported: return kIOReturnUnsupported;
         // A build without the MSI IPC3 script (MsiDmic::ipc3ScriptAvailable
-        // false). Refused BEFORE any power hold or DSP/HDA/firmware access,
+        // false). Refused before any power hold or DSP/HDA/firmware access.
         case Lifecycle::Gate::PendingIpc3: self->reportMsiPending(); return kIOReturnUnsupported;
         case Lifecycle::Gate::NotReady: if (self->failureLatched()) self->publish(); return kIOReturnNotReady;
         case Lifecycle::Gate::Busy: return kIOReturnExclusiveAccess;
@@ -415,15 +338,11 @@ IOReturn TGLDmic::gatedStop(OSObject *o, void *, void *, void *, void *) {
     ServiceOps ops {self};
     auto guarded = SleepWake::guard(ops, self->sleepState);
     if (Lifecycle::clientStop(guarded, self->startCount) != Lifecycle::StopResult::TornDown) return kIOReturnSuccess;
-    if (self->adlService || self->msiService) {
-        self->publish();
-        return self->captureQuarantined ? kIOReturnIOError : kIOReturnSuccess;
-    }
-    self->LOG("svc: stopped (no clients), DSP powered down, power released");
     self->publish();
-    return kIOReturnSuccess;
+    return self->captureQuarantined ? kIOReturnIOError : kIOReturnSuccess;
 }
 
+// System sleep (TGLDmic::setPowerState(0) while the power hold is taken). Runs
 // on the command gate when IOKit takes away the power TGLDmic holds. IOKit
 // does that to a power child before its parent (the HDA driver object) changes
 // state, and waits for this call to return. So the capture DMA is stopped and
@@ -519,18 +438,12 @@ IOReturn TGLDmic::clientStart() { return gate ? gate->runAction(gatedStart) : kI
 IOReturn TGLDmic::clientStop()  { return gate ? gate->runAction(gatedStop) : kIOReturnNotReady; }
 
 IOReturn TGLDmic::readPosition(uint64_t *dpibBytes, uint64_t *hostTime, uint64_t *gen) {
-    if (adlService || msiService) return gate ? gate->runAction(gatedPosition, dpibBytes, hostTime, gen) : kIOReturnNotReady;
-    if (!streaming || !hda || !memoryDecoded() || !inD0()) return kIOReturnNotReady;
-    uint32_t d = r32(VS_DPIB_BASE + VS_DPIB_STRIDE * capInIndex);
-    *hostTime = mach_absolute_time();
-    if (d == 0xFFFFFFFF) return kIOReturnNoDevice;
-    *dpibBytes = d % RING_BYTES;
-    *gen = generation;
-    return kIOReturnSuccess;
+    if (!msiService) return kIOReturnNotReady;
+    return gate ? gate->runAction(gatedPosition, dpibBytes, hostTime, gen) : kIOReturnNotReady;
 }
 
 IOMemoryDescriptor *TGLDmic::ringMemory() {
-    if (!serviceMode || (platformFamily == kPlatformAlderLake && !adlService && !msiService)) return nullptr;
+    if (!serviceMode || !msiService) return nullptr;
     if (msiStartPending()) return nullptr;
     if (!gate || gate->runAction(gatedEnsureBuffers) != kIOReturnSuccess) return nullptr;
     if (!ringBuf.mem) return nullptr;
@@ -580,29 +493,18 @@ void TGLDmic::noteStart(const Lifecycle::StartOutcome &o) {
 
 // profileId / capabilityBits / captureChannels / captureFrameBytes fill the
 // getInfo reply (indices kTGLDmicInfo* in TGLDmicShared.h). The values come
-// from the pure InterfaceInfo functions, which tests/host_interface.cpp checks
-// for the MSI, Acer and legacy profiles. The active profile selects the ring
-// geometry (MSI and the Acer service: 2ch / 8-byte frames; legacy: 4ch /
-// 16-byte frames). The capability bits say whether capture is usable now; MSI
-// reports CaptureReady once its service has verified the firmware image against
-// the pinned SHA-256 (start(), before registerService), and PendingIpc3 only in
-static_assert(InterfaceInfo::legacyChannels == TGLDmic::kChannels &&
-              InterfaceInfo::legacyFrameBytes == TGLDmic::kFrameBytes,
-              "legacy getInfo geometry must match the kext ring format");
-static_assert(MsiDmic::rate == TGLDmic::kRate && AcerDmic::rate == TGLDmic::kRate,
-              "getInfo reports one rate (TGLDmic::kRate) for every profile");
-static_assert(MsiDmic::ringBytes == TGLDmic::kRingBytes && AcerDmic::ringBytes == TGLDmic::kRingBytes,
-              "getInfo reports one ring size (TGLDmic::kRingBytes) for every profile");
+// from the pure InterfaceInfo functions, which tests/host_interface.cpp checks.
+// The MSI profile delivers 2ch / 8-byte S32_LE frames. CaptureReady is set once
+// the service has verified the firmware image against the pinned SHA-256
+// (start(), before registerService), PendingIpc3 only in a build without the
+// MSI IPC3 script.
+static_assert(MsiDmic::rate == TGLDmic::kRate, "getInfo reports the MSI rate (TGLDmic::kRate)");
+static_assert(MsiDmic::ringBytes == TGLDmic::kRingBytes, "getInfo reports the MSI ring size (TGLDmic::kRingBytes)");
 
 InterfaceInfo::Inputs TGLDmic::interfaceInputs() const {
     InterfaceInfo::Inputs in {};
-    in.family = platformFamily == kPlatformAlderLake ? InterfaceInfo::Family::AlderLake
-              : (platformFamily == kPlatformTigerLake || platformFamily == kPlatformCometLake)
-                    ? InterfaceInfo::Family::Legacy : InterfaceInfo::Family::Unknown;
     in.msiCandidate = msiCandidate;
     in.msiCaptureReady = MsiDmic::ipc3ScriptAvailable;
-    in.adlBootOnly = adlBootOnly;
-    in.adlService = adlService;
     in.fwIntegrity = fwIntegrityState;
     return in;
 }
@@ -611,229 +513,27 @@ uint32_t TGLDmic::capabilityBits() const { return InterfaceInfo::capabilityBits(
 uint32_t TGLDmic::captureChannels() const { return InterfaceInfo::channels(interfaceInputs()); }
 uint32_t TGLDmic::captureFrameBytes() const { return InterfaceInfo::frameBytes(interfaceInputs()); }
 
-bool TGLDmic::captureTest() {
-    captureState = 0;
-    LOG("cap: === phase 3 DMIC capture test ===");
-    const uint32_t idx = capInIndex, dpib = VS_DPIB_BASE + VS_DPIB_STRIDE * idx;
-    OSSafeReleaseNULL(capSnap);
-    capSnap = OSData::withCapacity(SNAPSHOT_BYTES);
-    bool ok = false;
-    do {
-        if (!capSnap) { capFail("snapshot alloc", 0); break; }
-        if (!pipelineStart()) break;
-
-        // Stream CAPTURE_SECONDS s (after 0.25 s warm-up). Keep the loudest 1-s block as the snapshot
-        // and a per-100 ms mean |x| envelope (ch0) for the whole run.
-        uint8_t *block = static_cast<uint8_t *>(IOMalloc(SNAPSHOT_BYTES));
-        if (!block) { capFail("block alloc", 0); break; }
-        capSnap->appendByte(0, SNAPSHOT_BYTES);                 // fixed-size, overwritten with the loudest block
-        uint8_t *snapBytes = static_cast<uint8_t *>(const_cast<void *>(capSnap->getBytesNoCopy()));
-        uint32_t blockLen = 0;
-        uint64_t bestEnergy = 0, blockEnergy = 0, envAcc = 0, total = 0;
-        uint32_t envFrames = 0, envCount = 0, blocks = 0, bestBlock = 0;
-        uint32_t readPos = r32(dpib) % RING_BYTES, skip = 12000 * FRAME_BYTES, waited = 0;
-        const uint32_t limitMs = CAPTURE_SECONDS * 1000 + 2000;
-        while (blocks < CAPTURE_SECONDS && waited < limitMs) {
-            IOSleep(10); waited += 10;
-            uint32_t pos = r32(dpib) % RING_BYTES;
-            ringBuf.invalidate();
-            uint32_t avail = (pos + RING_BYTES - readPos) % RING_BYTES;
-            avail -= avail % FRAME_BYTES;
-            total += avail;
-            while (avail && blocks < CAPTURE_SECONDS) {
-                uint32_t chunk = min(avail, RING_BYTES - readPos);
-                if (skip) { uint32_t s = min(chunk, skip); skip -= s; readPos = (readPos + s) % RING_BYTES; avail -= s; continue; }
-                uint32_t take = min(chunk, SNAPSHOT_BYTES - blockLen);
-                const int32_t *smp = reinterpret_cast<const int32_t *>(ringBuf.virt + readPos);
-                for (uint32_t f = 0; f < take / FRAME_BYTES; f++) {
-                    int64_t x = smp[f * 4]; uint64_t a = (uint64_t)(x < 0 ? -x : x);
-                    blockEnergy += a >> 8; envAcc += a;
-                    if (++envFrames == ENV_STEP_BYTES / FRAME_BYTES) {
-                        if (envCount < kEnvMax) env[envCount++] = (uint32_t)(envAcc / envFrames);
-                        envAcc = 0; envFrames = 0;
-                    }
-                }
-                memcpy(block + blockLen, ringBuf.virt + readPos, take);
-                blockLen += take;
-                readPos = (readPos + take) % RING_BYTES; avail -= take;
-                if (blockLen == SNAPSHOT_BYTES) {
-                    if (blockEnergy > bestEnergy || blocks == 0) {
-                        bestEnergy = blockEnergy; bestBlock = blocks;
-                        memcpy(snapBytes, block, SNAPSHOT_BYTES);
-                    }
-                    blocks++; blockEnergy = 0; blockLen = 0;
-                }
-            }
-        }
-        IOFree(block, SNAPSHOT_BYTES);
-        envLen = envCount;
-        capBytes = total;
-        LOG("cap: streamed %llu bytes in %u ms (expect ~768 B/ms), %u x 1 s blocks, loudest = block %u",
-            (unsigned long long)total, waited, blocks, bestBlock);
-        for (uint32_t i = 0; i + 10 <= envCount; i += 10)
-            LOG("cap: env %us: %u %u %u %u %u %u %u %u %u %u", i / 10, env[i], env[i+1], env[i+2], env[i+3], env[i+4],
-                env[i+5], env[i+6], env[i+7], env[i+8], env[i+9]);
-        if (blocks < 1) { capFail("DMA position did not advance", r32(dpib)); break; }
-
-        // per-channel peak and mean |x| over the snapshot (S32_LE, 4 ch interleaved)
-        auto s = static_cast<const int32_t *>(capSnap->getBytesNoCopy());
-        uint32_t frames = capSnap->getLength() / FRAME_BYTES;
-        uint64_t sum[4] {};
-        for (uint32_t f = 0; f < frames; f++)
-            for (uint32_t c = 0; c < 4; c++) {
-                int64_t x = s[f * 4 + c]; uint32_t a = (uint32_t)(x < 0 ? -x : x);
-                if (a > chPeak[c]) chPeak[c] = a;
-                sum[c] += a;
-            }
-        for (uint32_t c = 0; c < 4; c++) chMeanAbs[c] = frames ? (uint32_t)(sum[c] / frames) : 0;
-        LOG("cap: peak |x| ch0 %u ch1 %u ch2 %u ch3 %u (full scale 2147483647)", chPeak[0], chPeak[1], chPeak[2], chPeak[3]);
-        LOG("cap: mean |x| ch0 %u ch1 %u ch2 %u ch3 %u", chMeanAbs[0], chMeanAbs[1], chMeanAbs[2], chMeanAbs[3]);
-        bool signal = chMeanAbs[0] || chMeanAbs[1] || chMeanAbs[2] || chMeanAbs[3];
-        snprintf(captureResult, sizeof(captureResult), signal ? "OK %u frames, signal present" : "DMA OK but all-zero samples",
-                 frames);
-        captureState = signal ? 1 : 2;
-        ok = signal;
-    } while (false);
-
-    pipelineStop();
-    if (!serviceMode) releaseCaptureBuffers();
-    LOG("cap: done: %s", captureResult);
-    return ok;
-}
-
-// Native Acer validation path. No HAL service or raw audio in IORegistry on this RC.
-bool TGLDmic::captureAcer() {
-    if (!adlCapture || !dspAlive() || !hda || !bar0 || !ppOffset) return false;
-    captureState = 0; capBytes = 0;
-    bzero(chPeak, sizeof(chPeak)); bzero(chMeanAbs, sizeof(chMeanAbs));
-    uint32_t idx = UINT32_MAX;
-    for (uint32_t n = numIn; n > 0; --n) {
-        uint32_t candidate = n - 1;
-        if (VS_DPIB_BASE + VS_DPIB_STRIDE * candidate + 4 > bar0->getLength()) continue;
-        if (Enhanced::idleStream(r32(sdOffset(candidate)), r32(ppOffset + HDA::PP_PPCTL), everRunning, candidate)) {
-            bool tagUsed = false;
-            for (uint32_t j=0; j<numIn; ++j)
-                if (j != candidate && ((r32(sdOffset(j)) >> HDA::SD_CTL_TAG_SHIFT) & 15u) == n) tagUsed = true;
-            if (!tagUsed) { idx = candidate; capStreamTag = n; break; }
-        }
-    }
-    if (idx == UINT32_MAX) { capFail("no idle capture descriptor", 0); return false; }
-    capInIndex = idx;
-    const uint32_t sd = sdOffset(idx), dpib = VS_DPIB_BASE + VS_DPIB_STRIDE * idx;
-    if (!ensureCaptureBuffers()) { capFail("capture DMA alloc", 0); return false; }
-    if (!memoryDecoded() || !inD0() ||
-        !Enhanced::idleStream(r32(sd), r32(ppOffset + HDA::PP_PPCTL), everRunning, idx)) {
-        releaseCaptureBuffers(); capFail("capture descriptor changed", idx); return false;
-    }
-    captureOwned = true;
-    bool complete = false, started = false, ok = false;
-    uint64_t sums[2] {}, frames = 0;
-    do {
-        bzero(ringBuf.virt, ringBuf.size); ringBuf.sync();
-        bzero(ptBuf.virt, ptBuf.size);
-        if (!prepareCaptureStream(idx, capStreamTag)) break;
-        if (!replay(AcerDmic::setup, COUNT(AcerDmic::setup), "acer-setup")) break;
-        complete = true;
-        w32(sd, r32(sd) | HDA::SD_CTL_RUN);
-        if (!pollHda(sd, HDA::SD_CTL_RUN, HDA::SD_CTL_RUN, 5000)) { capFail("capture RUN", idx); break; }
-        if (!replay(AcerDmic::start, COUNT(AcerDmic::start), "acer-start")) break;
-        started = true;
-        LOG("acer: capturing 8 seconds, speak near microphone; metrics only");
-        uint32_t raw = r32(dpib);
-        if (raw == UINT32_MAX) { capFail("DPIB unavailable", raw); break; }
-        uint32_t prev = (raw % RING_BYTES) & ~7u;
-        uint32_t idle=0;
-        for (uint32_t i=0; i<800; ++i) {
-            IOSleep(10);
-            if (!memoryDecoded() || !inD0()) { capFail("power lost", idx); break; }
-            raw=r32(dpib);
-            if (raw == UINT32_MAX) { capFail("DPIB unavailable", raw); break; }
-            uint32_t pos=(raw % RING_BYTES) & ~7u;
-            uint32_t available=(pos+RING_BYTES-prev)%RING_BYTES;
-            if (!available) { if (++idle>=100) { capFail("DMA stalled", pos); break; } continue; }
-            idle=0;
-            ringBuf.invalidate();
-            for (uint32_t off=0; off<available; off+=8) {
-                const int32_t *v=reinterpret_cast<const int32_t *>(ringBuf.virt+(prev+off)%RING_BYTES);
-                for(uint32_t c=0;c<2;++c) {
-                    int64_t x=v[c]; uint32_t a=(uint32_t)(x<0?-x:x);
-                    if(a>chPeak[c]) chPeak[c]=a;
-                    sums[c]+=a;
-                }
-                ++frames;
-            }
-            prev=pos; capBytes+=available;
-        }
-        if (captureState==2) break;
-        if (frames < 48000 || (!sums[0] && !sums[1])) { capFail("insufficient PCM signal", (uint32_t)frames); break; }
-        for(uint32_t c=0;c<2;++c) chMeanAbs[c]=(uint32_t)(sums[c]/frames);
-        ok=true;
-    } while(false);
-    if (!memoryDecoded() || !inD0()) {
-        captureQuarantined=true; capFail("power lost; DMA retained", idx); return false;
-    }
-    if (started) replay(AcerDmic::stop, 1, "acer-stop");
-    if (!streamStopReset(sd)) {
-        capClaim.stuck=true; captureQuarantined=true; capFail("DMA stop/reset failed; buffers retained", idx); return false;
-    }
-    if (complete) {
-        replay(AcerDmic::stop+1, 1, "acer-free");
-        replay(AcerDmic::teardown, COUNT(AcerDmic::teardown), "acer-teardown");
-    }
-    { HdaRegs r = regs(); FailureIsolation::releaseBits(r, hdaCaps(), capClaim); }
-    captureOwned=false;
-    releaseCaptureBuffers();
-    if (ok && captureState!=2) {
-        captureState=1;
-        snprintf(captureResult,sizeof(captureResult),"OK %llu stereo frames",(unsigned long long)frames);
-        LOG("acer: %s, peak %u/%u, mean abs %u/%u",captureResult,chPeak[0],chPeak[1],chMeanAbs[0],chMeanAbs[1]);
-        return true;
-    }
-    return false;
-}
-
- 
-// One implementation for the Acer and MSI services; each passes its IPC3 script
-// (CaptureProfile::kAcerScript / kMsiScript). Acer: the hardware-proven RC1
+// The MSI service runs startService/stopService/finishService with the MSI
+// IPC3 script (CaptureProfile::kMsiScript).
 namespace {
-using CaptureProfile::kAcerScript;
 using CaptureProfile::kMsiScript;
 static_assert(kMsiScript.setup == MsiDmic::setup && kMsiScript.teardown == MsiDmic::teardown,
               "the MSI service replays the MSI arrays");
-// The ring, page table and BDL above use one geometry; every profile must agree.
-static_assert(CaptureProfile::kLegacy.hdaFormat == FMT_48K_32BIT_4CH && CaptureProfile::kLegacy.frameBytes == FRAME_BYTES &&
-              CaptureProfile::kMsi.ringBytes == RING_BYTES && CaptureProfile::kMsi.periodBytes == PERIOD_BYTES &&
-              CaptureProfile::pages(CaptureProfile::kMsi) == PAGES && CaptureProfile::pages(CaptureProfile::kAcer) == PAGES,
+// The ring, page table and BDL above use one geometry; the MSI profile must agree.
+static_assert(CaptureProfile::kMsi.ringBytes == RING_BYTES && CaptureProfile::kMsi.periodBytes == PERIOD_BYTES &&
+              CaptureProfile::pages(CaptureProfile::kMsi) == PAGES,
               "profile geometry must match the capture buffers");
 static_assert(Lifecycle::stopFitsBudget(Lifecycle::kTriggerStopMsgs), "pipeline stop exceeds 2 s budget");
 // The MSI stop list is TRIG_STOP, PCM_FREE: stopService sends [0] before the
 // DMA stop and [1] after it (commands checked in tests/host_msi_script.cpp).
 static_assert(COUNT(MsiDmic::stop) == Lifecycle::kTriggerStopMsgs + 1, "MSI stop list must be TRIG_STOP, PCM_FREE");
-static_assert(SleepWake::quiesceFitsBudget(COUNT(AcerDmic::stop), COUNT(AcerDmic::teardown)),
-              "Acer sleep quiesce exceeds its budget");
 // 10.34 s with the poll-overhead factor, within the 15 s sleep budget.
 static_assert(SleepWake::quiesceFitsBudget(COUNT(MsiDmic::stop), COUNT(MsiDmic::teardown)),
               "MSI sleep quiesce exceeds its budget");
 static_assert(FailureIsolation::startFitsBudget(COUNT(MsiDmic::setup), COUNT(MsiDmic::start),
                                                 COUNT(MsiDmic::stop), COUNT(MsiDmic::teardown)),
               "MSI start attempt exceeds its budget");
-static_assert(SleepWake::quiesceFitsBudget(COUNT(kIpc_stop), COUNT(kIpc_teardown)),
-              "legacy sleep quiesce exceeds its budget");
-static_assert(FailureIsolation::startFitsBudget(COUNT(AcerDmic::setup), COUNT(AcerDmic::start),
-                                                COUNT(AcerDmic::stop), COUNT(AcerDmic::teardown)),
-              "Acer start attempt exceeds its budget");
-static_assert(FailureIsolation::startFitsBudget(COUNT(kIpc_setup), COUNT(kIpc_start),
-                                                COUNT(kIpc_stop), COUNT(kIpc_teardown)),
-              "legacy start attempt exceeds its budget");
 }
-
-// RC2: reuse the hardware-proven RC1 IPC sequence, retain the mapped ring across sessions.
-bool TGLDmic::startAcerService() {
-    if (streaming) return true;
-    return adlService && startService(kAcerScript, adlDspOwned);
-}
-bool TGLDmic::stopAcerService() { return stopService(kAcerScript); }
-void TGLDmic::finishAcerService() { finishService(kAcerScript, adlDspOwned); }
 
 bool TGLDmic::msiStartPending() const {
     return msiService && !Lifecycle::msiStartAllowed(MsiDmic::ipc3ScriptAvailable);
@@ -855,8 +555,8 @@ void TGLDmic::reportMsiPending() {
     publish();
 }
 
-// MSI service = the shared service with the MSI script. gatedStart refuses a
-// pending MSI start before any power hold; the checks here are defense in depth
+// MSI service = the on-demand service with the MSI script. gatedStart refuses a
+// pending MSI start before any power hold; the checks here are defense in depth.
 bool TGLDmic::startMsiService() {
     if (!msiService) return false;
     if (msiStartPending() || !kMsiScript.available()) { reportMsiPending(); return false; }
@@ -875,9 +575,10 @@ bool TGLDmic::startService(const DmicServiceScript &s, bool dspOwned) {
         return false;
     }
     uint32_t idx = UINT32_MAX;
-    if (msiService) {
-        // from GCAP; idle, tag unused by any other input, PPCTL.GPROCEN = 1.
-        // Never a lower descriptor: if it is not free, refuse with the reason.
+    {
+        // The fixed capture descriptor SD[ISS-1] from GCAP: idle, tag unused by
+        // any other input, PPCTL.GPROCEN = 1. Never a lower descriptor: if it is
+        // not free, refuse with the reason.
         if (guardRejects) { capFail("MSI: access guard refused a write earlier",guardRejects); return false; }
         const HdaAccess::Selection sel=msiSelect(false);
         if (!sel.ok()) {
@@ -887,23 +588,12 @@ bool TGLDmic::startService(const DmicServiceScript &s, bool dspOwned) {
         }
         if (VS_DPIB_BASE+VS_DPIB_STRIDE*sel.index+4>bar0->getLength()) { capFail("MSI capture DPIB outside BAR0",sel.index); return false; }
         idx=sel.index; capStreamTag=sel.tag;
-    } else {
-        // Acer: unchanged scan from the highest input down.
-        for (uint32_t n=numIn; n>0; --n) {
-            uint32_t candidate=n-1;
-            if (VS_DPIB_BASE+VS_DPIB_STRIDE*candidate+4>bar0->getLength()) continue;
-            if (!Enhanced::idleStream(r32(sdOffset(candidate)),r32(ppOffset+HDA::PP_PPCTL),everRunning,candidate)) continue;
-            bool tagUsed=false;
-            for (uint32_t j=0;j<numIn;++j)
-                if (j!=candidate && ((r32(sdOffset(j))>>HDA::SD_CTL_TAG_SHIFT)&15u)==n) tagUsed=true;
-            if (!tagUsed) { idx=candidate; capStreamTag=n; break; }
-        }
     }
     if (idx==UINT32_MAX) { capFail("no idle capture descriptor",0); return false; }
     if (!ensureCaptureBuffers()) { capFail("capture DMA alloc",0); return false; }
     const uint32_t sd=sdOffset(idx);
     if (!memoryDecoded() || !inD0() || !Enhanced::idleStream(r32(sd),r32(ppOffset+HDA::PP_PPCTL),everRunning,idx) ||
-        (msiService && msiSelect(false).index!=idx)) {
+        msiSelect(false).index!=idx) {
         capFail("capture descriptor changed",idx); return false;
     }
     capInIndex=idx; captureState=0;
@@ -927,8 +617,9 @@ bool TGLDmic::startService(const DmicServiceScript &s, bool dspOwned) {
         if (now!=initial) { moved=true; break; }
     }
     if (!moved) { capFail("DMA did not start",idx); return false; }
-    // sequence did not run as written. Refuse (rollback); latched until reboot.
-    if (msiService && guardRejects) { capFail("MSI: access guard refused a write during the start",guardRejects); return false; }
+    // A write the guard refused during the start means the sequence did not
+    // run as written. Refuse (rollback); latched until reboot.
+    if (guardRejects) { capFail("MSI: access guard refused a write during the start",guardRejects); return false; }
     generation++; streaming=true; captureState=1;
     snprintf(captureResult,sizeof(captureResult),"OK continuous stereo DMA");
     LOG("%s: continuous capture started, stream %u tag %u",s.tag,idx,capStreamTag);
@@ -936,8 +627,9 @@ bool TGLDmic::startService(const DmicServiceScript &s, bool dspOwned) {
 }
 
 // Last client: IPC trigger-stop, then stop/reset capture DMA. Both steps are
-// a DSP that does not answer the trigger-stop cannot delay the DMA stop past
-// one IPC timeout. Resource release (PCM_FREE + teardown) follows the stop.
+// bounded polls, so a DSP that does not answer the trigger-stop cannot delay
+// the DMA stop past one IPC timeout. Resource release (PCM_FREE + teardown)
+// follows the stop.
 bool TGLDmic::stopService(const DmicServiceScript &s) {
     streaming=false;
     if (!captureOwned) return !captureQuarantined;
@@ -986,11 +678,11 @@ struct TGLDmic::ServiceUnwind {
 };
 
 // Last client / failed start / shutdown: stop the pipeline and DMA, put the
-// DSP in the lowest power state the base supports (core 0 off, CPA clear),
-// put the gating bits back and drop the controller power request so the HDA
-// earlier) only the stuck descriptor and its memory are left as they are; the
-// DSP power-down, the gating restore and the power release still happen (the
-// base returned early and kept all three).
+// DSP in the lowest power state supported (core 0 off, CPA clear), put the
+// gating bits back and drop the controller power request so the HDA driver
+// can idle. With a quarantined DMA (now or earlier) only the stuck descriptor
+// and its memory are left as they are; the DSP power-down, the gating restore
+// and the power release still happen.
 void TGLDmic::finishService(const DmicServiceScript &s, bool &dspOwned) {
     ServiceUnwind ops {this, s};
     FailureIsolation::Held h {};

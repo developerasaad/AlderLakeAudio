@@ -17,7 +17,6 @@
 #error "host_version_guard relies on assert(); build without NDEBUG"
 #endif
 using namespace EnhancedAudio;
-using InterfaceInfo::Family;
 using InterfaceInfo::Inputs;
 
 static void fillInfo(const Inputs &in, uint32_t stateBits, uint64_t out[kTGLDmicInfoCount]) {
@@ -68,11 +67,10 @@ static Publish probe(Hal &h, const Service &s) {
 int main() {
     // msiPending: a profile without an IPC3 script. msiCap / msiBadFw: the
     static_assert(MsiDmic::ipc3ScriptAvailable, "shipped MSI profile carries the IPC3 script");
-    const Inputs msiPending {Family::AlderLake, true, false, false, false, InterfaceInfo::kFwVerified};
-    const Inputs msiCap     {Family::AlderLake, true, MsiDmic::ipc3ScriptAvailable, false, false, InterfaceInfo::kFwVerified};
-    const Inputs msiBadFw   {Family::AlderLake, true, MsiDmic::ipc3ScriptAvailable, false, false, InterfaceInfo::kFwRejected};
-    const Inputs acer       {Family::AlderLake, false, false, true, true,  InterfaceInfo::kFwUnchecked};
-    const Inputs adlObs     {Family::AlderLake, false, false, false, false, InterfaceInfo::kFwUnchecked};
+    const Inputs msiPending {true, false, InterfaceInfo::kFwVerified};
+    const Inputs msiCap     {true, MsiDmic::ipc3ScriptAvailable, InterfaceInfo::kFwVerified};
+    const Inputs msiBadFw   {true, MsiDmic::ipc3ScriptAvailable, InterfaceInfo::kFwRejected};
+    const Inputs adlObs     {false, false, InterfaceInfo::kFwUnchecked};
     static_assert(kTGLDmicInterfaceVersion == 3, "HAL guard expects interface version 3");
     const uint64_t v = kTGLDmicInterfaceVersion;
 
@@ -104,7 +102,7 @@ int main() {
     {
         Hal h;
         Service old {0x100000a01, true, 1, {}};
-        fillInfo(acer, kTGLDmicStateService, old.reply);
+        fillInfo(msiCap, kTGLDmicStateService, old.reply);
         assert(probe(h, old) == Publish::InfoInvalid && h.terminalLogs == 1 && h.errorLogs == 1);
         assert(h.guard.refused(old.id) == Refusal::VersionMismatch);
         for (int i = 0; i < 100; ++i) {
@@ -119,8 +117,8 @@ int main() {
     {
         Hal h;
         Service a {0x1001, true, v + 1, {}}, b {0x1002, true, 1, {}}, c {0x1003, true, v, {}};   // newer, older, matching
-        fillInfo(acer, kTGLDmicStateService, a.reply);
-        fillInfo(acer, kTGLDmicStateService, b.reply);
+        fillInfo(msiCap, kTGLDmicStateService, a.reply);
+        fillInfo(msiCap, kTGLDmicStateService, b.reply);
         fillInfo(msiCap, kTGLDmicStateService, c.reply);
         probe(h, a); probe(h, a);
         assert(h.terminalLogs == 1);
@@ -132,17 +130,17 @@ int main() {
         assert(probe(h, c) == Publish::Yes && h.published && h.opens == 1 && h.terminalLogs == 2);
         assert(h.guard.refused(c.id) == Refusal::None);
     }
-    // --- 3. matching version publishes (Acer, MSI after 13.3) and records nothing -----
+    // --- 3. matching version publishes and records nothing ----------------------------
     {
         Hal h;
         Service s {0x2001, true, v, {}};
-        fillInfo(acer, kTGLDmicStateService, s.reply);
+        fillInfo(msiCap, kTGLDmicStateService, s.reply);
         assert(probe(h, s) == Publish::Yes && h.published && h.opens == 1 && h.terminalLogs == 0);
         assert(probe(h, s) == Publish::Yes && h.opens == 2);                   // re-probe allowed
         assert(h.guard.refused(s.id) == Refusal::None);
         // Registry matches but getInfo reports another version: terminal mismatch after the open.
         Service t {0x2002, true, v, {}};
-        fillInfo(acer, kTGLDmicStateService, t.reply);
+        fillInfo(msiCap, kTGLDmicStateService, t.reply);
         t.reply[kTGLDmicInfoVersion] = v + 1;
         assert(probe(h, t) == Publish::InfoInvalid && h.guard.refused(t.id) == Refusal::VersionMismatch);
         assert(h.terminalLogs == 1 && h.opens == 3);
@@ -153,7 +151,7 @@ int main() {
     {
         Hal h;
         Service s {0x3001, false, 0, {}};
-        fillInfo(acer, kTGLDmicStateService, s.reply);                         // would publish if opened
+        fillInfo(msiCap, kTGLDmicStateService, s.reply);                         // would publish if opened
         assert(planProbe(h.guard, s.id, false, 0).step == ProbeStep::Refuse);
         assert(probe(h, s) == Publish::NoInterfaceVersion && !h.published);
         for (int i = 0; i < 10; ++i) probe(h, s);
@@ -216,7 +214,7 @@ int main() {
                 svc[i].haveProperty = rng() % 5 != 0;
                 svc[i].property = rng() % 3 == 0 ? rng() % 5 : v;
                 const unsigned kind = rng() % 4;
-                fillInfo(kind == 0 ? msiPending : kind == 1 ? acer : kind == 2 ? msiCap : msiBadFw,
+                fillInfo(kind == 0 ? msiPending : kind == 1 ? adlObs : kind == 2 ? msiCap : msiBadFw,
                          kind == 0 ? kTGLDmicStateService | kTGLDmicStatePending : kTGLDmicStateService, svc[i].reply);
             }
             for (int step = 0; step < 40; ++step) {

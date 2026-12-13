@@ -27,8 +27,7 @@
 namespace EnhancedAudio {
 
 // One zero time stamp per ring: zero sample times are multiples of the ring
-// size, so each marks ring index 0. 65536 B / 8 B = 8192 frames (MSI, Acer),
-// 65536 B / 16 B = 4096 frames (legacy 4ch).
+// size, so each marks ring index 0. 65536 B / 8 B = 8192 frames.
 constexpr uint32_t zeroTimeStampPeriod(uint32_t ringFrames) { return ringFrames; }
 
 constexpr int32_t  kRateTolerancePpm   = 5000;    // design: +/-0.5 %

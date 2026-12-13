@@ -9,9 +9,9 @@
 
 // User-space audio conversion; no allocations, locks or floating point in the kext.
 namespace EnhancedAudio {
+// The only ring the kext delivers: S32_LE 2ch, 8-byte frames, 64 KiB.
 constexpr bool validGeometry(uint64_t channels, uint64_t bytes, uint64_t frameBytes) {
-    return (channels == 1 || channels == 2 || channels == 4) &&
-           bytes == 65536 && frameBytes == channels * 4 && bytes % frameBytes == 0;
+    return channels == 2 && bytes == 65536 && frameBytes == channels * 4;
 }
 constexpr bool readableWindow(uint64_t start, uint64_t count, uint64_t produced, uint64_t capacity, uint64_t guard) {
     return count <= capacity && guard < capacity && start <= produced && count <= produced-start &&
@@ -20,9 +20,8 @@ constexpr bool readableWindow(uint64_t start, uint64_t count, uint64_t produced,
 
 // HAL-side reader of the driver's interface version and getInfo reply. Indexes
 // the reply only through the kTGLDmicInfo* names in TGLDmicShared.h and compares
-// against the kTGLDmicInterfaceVersion this HAL was compiled with. A matching
-// version is compatible for every profile (Acer, MSI, legacy). VersionMismatch
-// per driver service.
+// against the kTGLDmicInterfaceVersion this HAL was compiled with. A
+// VersionMismatch is a terminal refusal per driver service (VersionGuard.hpp).
 enum class InfoStatus { Ok, VersionMismatch, BadCount, NotService, BadRate, BadGeometry };
 constexpr bool versionCompatible(uint64_t driverVersion) {
     return driverVersion == (uint64_t)kTGLDmicInterfaceVersion;
@@ -50,31 +49,27 @@ constexpr InfoStatus checkInfo(const uint64_t *info, uint32_t count) {
 // from the capability flags. TGLDmicDriver.cpp turns these into CoreAudio
 // properties; tests/host_publish.cpp checks them without CoreAudio.
 //
-// IORegistry entry ID, a PID or the time, so it is the same on every boot and
-// after every wake. The profiles upstream shipped (legacy, Acer) keep the
-// upstream UID, so existing installs keep their CoreAudio settings and the
-// upstream tools that look the device up by UID. A profile added by this port
-// is the base plus its kTGLDmicProfile* id: MSI (id 3) is
-// "TGLDmic_InternalMic_P3_UID". evidence/dmic-hal.md records the values.
-#define kTGLDmicDeviceUIDUpstream      "TGLDmic_InternalMic_UID"
-#define kTGLDmicDeviceModelUIDUpstream "TGLDmic_InternalMic_ModelUID"
+// The device UID is a fixed string, not derived from the IORegistry entry ID,
+// a PID or the time, so it is the same on every boot and after every wake.
+// It is the upstream base name plus the kTGLDmicProfile* id: MSI (id 3) is
+// "TGLDmic_InternalMic_P3_UID". AudioService and the CoreAudio settings of an
+// installed system refer to it, so it never changes. Every other profile id
+// has no device.
 #define kTGLDmicDeviceUIDMsi           "TGLDmic_InternalMic_P3_UID"
 #define kTGLDmicDeviceModelUIDMsi      "TGLDmic_InternalMic_P3_ModelUID"
 static_assert(kTGLDmicProfileMsi == 3, "kTGLDmicDeviceUIDMsi embeds the MSI profile id 3");
 constexpr const char *deviceUID(uint64_t profile) {
-    return profile == kTGLDmicProfileLegacy || profile == kTGLDmicProfileAcer ? kTGLDmicDeviceUIDUpstream
-         : profile == kTGLDmicProfileMsi ? kTGLDmicDeviceUIDMsi : nullptr;
+    return profile == kTGLDmicProfileMsi ? kTGLDmicDeviceUIDMsi : nullptr;
 }
 constexpr const char *deviceModelUID(uint64_t profile) {
-    return profile == kTGLDmicProfileLegacy || profile == kTGLDmicProfileAcer ? kTGLDmicDeviceModelUIDUpstream
-         : profile == kTGLDmicProfileMsi ? kTGLDmicDeviceModelUIDMsi : nullptr;
+    return profile == kTGLDmicProfileMsi ? kTGLDmicDeviceModelUIDMsi : nullptr;
 }
 
-// rate the driver reports (48000 Hz; checkInfo rejects any other). The physical
-// sample format is the ring's: signed little-endian integer with
-// frameBytes * 8 / channels bits (S32_LE, 32 bits for every profile). Mic pair A
-// (ring ch0/ch1) feeds the two device channels; a 4ch legacy ring is folded to
-// 2 in the HAL (channel mode), so its device frame is 8 bytes, not 16.
+// Stream format of the published device, from the getInfo reply. The rate is
+// the rate the driver reports (48000 Hz; checkInfo rejects any other). The
+// physical sample format is the ring's: signed little-endian integer with
+// frameBytes * 8 / channels bits (S32_LE, 32 bits). Ring ch0/ch1 feed the two
+// device channels.
 constexpr uint32_t kDeviceChannels = 2;
 struct DeviceFormat {
     bool     valid;
@@ -106,12 +101,14 @@ constexpr bool sameFormat(const DeviceFormat &a, const DeviceFormat &b) {
            a.ringFrames == b.ringFrames;
 }
 
-// for a driver that can capture: a valid reply (checkInfo), a known profile and
+// Publish decision. The HAL publishes the device only for a driver that can
+// capture: a valid reply (checkInfo), the MSI profile and
 // the capture-ready flag, with neither pending-IPC3 nor a firmware-integrity
 // failure. Otherwise it publishes no device, so no client ever records silence
 // from a device that cannot capture. The first three reasons come from the
 // IOKit probe in TGLDmicDriver.cpp; publishDecision covers the reply.
-// (for example a kext older than interface v2), so the HAL does not open it.
+// NoInterfaceVersion: the service has no usable TGLDmicInterface property (for
+// example a kext older than interface v2), so the HAL does not open it.
 enum class Publish {
     Yes, NoService, OpenFailed, InfoCallFailed,
     InfoInvalid, NoProfile, FirmwareFailed, PendingIpc3, NotCaptureReady, BadFormat,
@@ -144,29 +141,14 @@ constexpr const char *publishName(Publish p) {
          : "unsupported sample format";
 }
 
-inline float clip(float v) { return v > 1.f ? 1.f : v < -1.f ? -1.f : v; }
-inline void stereo(const int32_t *f, uint32_t channels, int mode, float gain, float *out) {
-    const float scale = gain / 2147483648.f;
-    float l = float(f[0]), r = float(f[channels == 1 ? 0 : 1]);
-    if (channels == 4 && mode == 1) { l = float(f[2]); r = float(f[3]); }
-    else if (channels == 4 && mode == 2) {
-        l = (l + float(f[2])) * .5f; r = (r + float(f[3])) * .5f;
-    }
-    out[0] = clip(l * scale); out[1] = clip(r * scale);
-}
 // One device frame in the physical format (S32, kDeviceChannels channels) from
-// one ring frame: same channel selection as stereo(), gain applied in double
-// precision and saturated to the int32_t range. Gain 1 on a 2ch ring copies the
-// samples unchanged.
+// one 2ch ring frame: gain applied in double precision and saturated to the
+// int32_t range. Gain 1 copies the samples unchanged.
 inline int32_t saturate32(double v) {
     return v >= 2147483647.0 ? INT32_MAX : v <= -2147483648.0 ? INT32_MIN : (int32_t)v;
 }
-inline void stereoS32(const int32_t *f, uint32_t channels, int mode, double gain, int32_t *out) {
-    double l = f[0], r = f[channels == 1 ? 0 : 1];
-    if (channels == 4 && mode == 1) { l = f[2]; r = f[3]; }
-    else if (channels == 4 && mode == 2) {
-        l = (l + f[2]) * .5; r = (r + f[3]) * .5;
-    }
+inline void stereoS32(const int32_t *f, double gain, int32_t *out) {
+    const double l = f[0], r = f[1];
     out[0] = saturate32(l * gain); out[1] = saturate32(r * gain);
 }
 
@@ -196,11 +178,11 @@ inline float restoredVolumeDb(bool present, float stored) {
     return present && finiteValue(stored) ? clampDb(stored) : kVolumeDefaultDB;
 }
 
-// component, but its component id and the COMP_SET_VALUE word encoding come
-// no gain method and reports no gain capability yet. Until it does,
-// kDspGainControl stays false and the HAL applies volume and mute itself
-// user-client method (an interface change, so kTGLDmicInterfaceVersion goes to
-// 3), derive dspGain from the getInfo caps, and send dspDb / dspMute from
+// DSP gain hook. The MSI IPC3 script contains a volume component (Dmic0,
+// MsiDmicProfile.hpp Script), but the kext has no gain method and reports no
+// gain capability. kDspGainControl stays false and the HAL applies volume and
+// mute itself. A DSP gain would need a new user-client method (an interface
+// change), a gain flag in the getInfo caps, and dspDb / dspMute sent from
 // TGLDmicDriver.cpp applyInputGain (SetPropertyData's thread, never the IO
 // thread). halGain is then 1, so the gain is never applied twice.
 constexpr bool kDspGainControl = false;

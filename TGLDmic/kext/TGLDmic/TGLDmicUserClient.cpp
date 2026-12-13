@@ -29,17 +29,18 @@ bool TGLDmicUserClient::initWithTask(task_t owningTask, void *securityToken, UIn
 
 bool TGLDmicUserClient::start(IOService *provider) {
     owner = OSDynamicCast(TGLDmic, provider);
-    // Alder Lake clients are restricted to an opted-in on-demand service (Acer or
-    if (!owner || (owner->getPlatformFamily() == TGLDmic::kPlatformAlderLake &&
-        ((!owner->adlService && !owner->msiService) || !trustedAudioClient)) || !super::start(provider)) { owner=nullptr; return false; }
+    // Clients are restricted to the opted-in MSI on-demand service and to
+    // coreaudiod (or root).
+    if (!owner || !owner->msiService || !trustedAudioClient || !super::start(provider)) { owner=nullptr; return false; }
     owner->retain();
     owner->clientOpened();
     counted = true;
     return true;
 }
 
-// exactly once, whichever of clientClose (close, process death) and stop
-// (provider termination) comes first. The last close releases the ring.
+// Stops and uncounts this client exactly once, whichever of clientClose (close,
+// process death) and stop (provider termination) comes first. The last close
+// releases the ring.
 void TGLDmicUserClient::leaveOwner() {
     if (started && owner) { owner->clientStop(); started = false; }
     if (counted && owner) { owner->clientClosed(); counted = false; }
