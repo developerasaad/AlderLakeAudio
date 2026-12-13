@@ -36,7 +36,7 @@ jobs:
           version=$(tr -d '\n' < VERSION)
           archive="release/AlderLakeAudio-${version}-Sequoia-x86_64.zip"
           checksum="${archive}.sha256"
-          shasum -a 256 -c "$checksum"
+          (cd release && shasum -a 256 -c "AlderLakeAudio-${version}-Sequoia-x86_64.zip.sha256")
           workspace=$(mktemp -d)
           ditto -x -k "$archive" "$workspace"
           contents="$workspace/AlderLakeAudio-${version}-Sequoia-x86_64"
@@ -89,7 +89,7 @@ jobs:
           tag="v${version}"
           archive="release/AlderLakeAudio-${version}-Sequoia-x86_64.zip"
           checksum="${archive}.sha256"
-          shasum -a 256 -c "$checksum"
+          (cd release && shasum -a 256 -c "AlderLakeAudio-${version}-Sequoia-x86_64.zip.sha256")
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "A release already exists for $tag" >&2
             exit 1
