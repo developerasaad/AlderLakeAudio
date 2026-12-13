@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+- The standalone `alc-verb` command-line tool, its GPL-licensed sources and its Xcode target are removed, together with `Tools/dump_coeff.sh`, which ran it. No release contained the tool. The AppleALC kext and its `ALCUserClient` interface are unchanged.
+- AudioService's AppleALC user-client connection and hardware identity walk are rewritten from AppleALC's interface, and the provider class constant is renamed `alcUserClientProviderClass`. Behaviour is unchanged.
+- `NOTICE` records the MicFix history, the rewrite and the removed GPL material.
 ## 0.1.2
 
 - TGLDmic matches only the Alder Lake controller `8086:51C8`. The Acer Aspire 5, Tiger Lake and Comet Lake code paths, their firmware symbols, boot arguments and diagnostic modes are removed. The MSI capture service, its hardware gates and the kext-to-HAL interface are unchanged.

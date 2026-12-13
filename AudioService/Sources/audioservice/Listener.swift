@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Asaad Khan.
 // All rights reserved.
-// The CoreAudio output DataSource listener as a jack trigger follows the design
-// of MicFix by WingLim (https://github.com/WingLim/MicFix). See NOTICE.
+// The idea of treating a change of the output DataSource property as a jack
+// event came from MicFix by WingLim (https://github.com/WingLim/MicFix). This
+// file contains no MicFix code. See NOTICE.
 
 import Foundation
 import CoreAudio

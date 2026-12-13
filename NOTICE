@@ -11,11 +11,14 @@ AppleALC
     Copyright (c) 2016-2017, vit9696. BSD-3-Clause.
     Source: https://github.com/acidanthera/AppleALC
     Baseline: commit ff01db21749271916d44605503499ceaa61d94b2.
-    The AppleALC source code is unchanged from the baseline. This project
-    reduced the codec resources to the Realtek ALC256, removed the AppleALCU
-    build target, the codec dumps of other machines and the wiki-table tool,
-    and changed the resource and project files listed below. AppleALC keeps
-    its name and bundle identifier.
+    The AppleALC kext source code is unchanged from the baseline. This
+    project reduced the codec resources to the Realtek ALC256, removed the
+    AppleALCU build target, the codec dumps of other machines, the wiki-table
+    tool and the standalone alc-verb tool (see "Removed separately licensed
+    material" below), and changed the resource and project files listed
+    below. AppleALC keeps its name and bundle identifier. The ALCUserClient
+    and ALCUserClientProvider kernel interface that AudioService uses is part
+    of the kext and remains under BSD-3-Clause.
     - Resources/ALC256/layout200.xml and Resources/ALC256/Platforms200.xml are
       adapted from the upstream ALC256 layouts (layout 88, 95, 97 and
       Platforms 67, 99) and remain under AppleALC's BSD-3-Clause license.
@@ -64,13 +67,33 @@ time at the commits recorded in Dependencies.lock. They are neither modified
 nor bundled. AppleALC requires Lilu at run time; it is installed separately
 through OpenCore.
 
+Removed separately licensed material
+------------------------------------
+Revisions up to and including release 0.1.2 contained these files, unmodified
+from the AppleALC baseline. They are not covered by AppleALC's BSD-3-Clause
+license or by LICENSE, and stayed under the licenses they declare:
+- AppleALC/alc-verb/main.c, the standalone alc-verb command-line tool, which
+  declares the GNU General Public License, version 2 or any later version;
+- AppleALC/alc-verb/hdaverb.h, which states that it contains parts of the
+  hda-verb code of the alsa-tools project, Copyright (c) 2008 Takashi Iwai,
+  licensed under GPL v2 or later;
+- AppleALC/Tools/dump_coeff.sh, Copyright (c) 2022, Michael Beaton,
+  BSD-3-Clause, a helper script that runs alc-verb.
+Those revisions did not include a copy of the GPL text. The AppleALC Xcode
+project built alc-verb as a side product, but no AlderLakeAudio release
+archive or installer package contained it, and neither AudioService nor the
+installer used it. GitHub's automatic source archives of those tags contain
+the files as part of the repository. Release 0.1.3 removes the files and the
+alc-verb build target. No GPL-licensed material remains in the repository.
 MicFix
 ------
 MicFix by WingLim (https://github.com/WingLim/MicFix), revision
 ff9c0cd5d7a6f678aa0d42b9bc6f32a3e32b69e7, declares no license.
 No MicFix file is included in this repository or in any release. AudioService
-was developed with MicFix as a reference. These parts are derived from it:
-- the call sequence that opens ALCUserClientProvider and sends a verb with
+was developed with MicFix as a technical reference.
+Revisions up to and including release 0.1.2 record these AudioService parts
+as derived from MicFix:
+- the code that opens ALCUserClientProvider and sends a verb with
   IOConnectCallScalarMethod (selector 0, three scalar inputs, one output),
   in AudioService/Sources/audioservice/VerbClient.swift;
 - the IORegistry parent walk from ALCUserClientProvider to HDEF, in
@@ -78,9 +101,32 @@ was developed with MicFix as a reference. These parts are derived from it:
 - the use of the CoreAudio output DataSource property as a jack trigger, in
   AudioService/Sources/audioservice/Listener.swift;
 - the constant name ALCVERB_PROVIDER.
-The call interface itself is defined by AppleALC. No MicFix code that writes
-codec state, and no MicFix codec values, are used.
-
+That record applies to those revisions and is not withdrawn.
+From release 0.1.3:
+- VerbClient.swift: open(), close(), providerService and callUserClient, and
+  Identity.swift: read(fromProvider:) and its parent lookup, were rewritten
+  by a separate implementation session. That session worked from a
+  functional specification, AppleALC's BSD-3-Clause ALCUserClient,
+  ALCUserClientProvider and UserKernelShared.h sources, the IOKit
+  documentation and the IORegistry of the target machine. It received a copy
+  of the AudioService package with only those members removed, and was
+  instructed not to read MicFix, alc-verb, the repository checkout or its Git
+  history. The rest of both files was written for this project and is
+  unchanged.
+- HDAVerb.swift: the constant is renamed alcUserClientProviderClass. Its
+  value "ALCUserClientProvider" and the selector 0 are AppleALC's interface
+  identifiers.
+- Listener.swift: the code is unchanged. The idea of treating a DataSource
+  change as a jack event came from MicFix; the listener code, which resolves
+  the combined AppleHDA output, manages its registrations, handles coreaudiod
+  restarts and also observes JackIsConnected, was written for this project.
+Limits of that process: the specification was written by a session that had
+read MicFix and the previous code, both sessions used the same AI model, and
+isolation relied on instructions, not on technical access control. Where the
+IOKit API and AppleALC's interface fix the form of the code, the rewritten
+code has the same structure as the previous code. The process is not
+presented as a formal clean-room procedure. No MicFix code that writes codec
+state, and no MicFix codec values, were ever used.
 Provenance
 ----------
 The AppleALC and TGLDmic sources began as snapshots of the baseline commits

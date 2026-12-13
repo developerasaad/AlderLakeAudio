@@ -51,6 +51,20 @@ final class SourceNoWriteTests: XCTestCase {
         XCTAssertTrue(conduits.first?.hasPrefix("audioservice/VerbClient.swift:") ?? false)
     }
 
+    /// The AppleALC provider class name is defined once and is the only name
+    /// the verb client matches.
+    func testProviderClassNameIsAppleALCIdentifier() throws {
+        let lines = try sourceLines()
+        let literal = hits(lines, "\"ALCUserClientProvider\"")
+        XCTAssertEqual(literal.count, 1, "\(literal)")
+        XCTAssertTrue(literal.first?.hasPrefix("audioservice/HDAVerb.swift:") ?? false)
+        XCTAssertTrue(literal.first?.contains("let alcUserClientProviderClass = ") ?? false)
+        let matching = hits(lines, "IOServiceMatching\\(")
+        XCTAssertEqual(matching.count, 1, "\(matching)")
+        XCTAssertTrue(matching.first?.contains("IOServiceMatching(alcUserClientProviderClass)") ?? false)
+        XCTAssertEqual(hits(lines, "ALCVERB_PROVIDER"), [])
+    }
+
     /// The checks themselves catch the opcodes the old agent used.
     func testPatternsDetectKnownWriteForms() {
         let old = ["let SET_PIN_WIDGET_CONTROL: UInt32 = 0x707", "x = 0x500", "y = 0x0400 ", "0x70c)",

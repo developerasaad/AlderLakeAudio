@@ -1,15 +1,17 @@
 // Copyright (c) 2026 Asaad Khan.
 // All rights reserved.
-// The ALCUserClientProvider open and IOConnectCallScalarMethod call sequence was
-// derived from MicFix by WingLim (https://github.com/WingLim/MicFix), which
-// declares no license. See NOTICE.
+// open(), close(), providerService and callUserClient were reimplemented in
+// 0.1.3 from AppleALC's user-client interface. See NOTICE.
 
 import Foundation
 import IOKit
 import AudioServiceCore
 final class VerbClient {
+    /// The ALCUserClientProvider service (one owned reference), or 0.
     private var service: io_service_t = 0
+    /// The ALCUserClient connection, or 0.
     private var connection: io_connect_t = 0
+
     private lazy var conduit: ReadOnlyVerbConduit = {
         let c = ReadOnlyVerbConduit { [weak self] nid, verb, param in
             self?.callUserClient(nid: nid, verb: verb, param: param)
@@ -31,39 +33,46 @@ final class VerbClient {
         case openFailed(kern_return_t)
     }
 
-    /// One attempt to open the ALCUserClientProvider user client. The agent
-    /// retries on a bounded schedule (LifecycleTiming.verbOpenOffsetsMs);
-    /// this method itself never waits or loops.
+    /// One attempt to find ALCUserClientProvider and open a user-client
+    /// connection to it. Never sleeps or retries; the caller owns the retry
+    /// schedule.
     func open() -> OpenResult {
         close()
+
         var iterator: io_iterator_t = 0
-        let matching = IOServiceMatching(ALCVERB_PROVIDER)
+        let matching = IOServiceMatching(alcUserClientProviderClass)
         guard IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) == KERN_SUCCESS else {
             return .notPublished
         }
-        defer { IOObjectRelease(iterator) }
+        let first = IOIteratorNext(iterator)
+        IOObjectRelease(iterator)
+        guard first != 0 else { return .notPublished }
 
-        let svc = IOIteratorNext(iterator)
-        guard svc != 0 else { return .notPublished }
-        service = svc
-
-        let kr = IOServiceOpen(service, mach_task_self_, 0, &connection)
-        guard kr == KERN_SUCCESS, connection != 0 else {
-            connection = 0
-            IOObjectRelease(service)
-            service = 0
+        var connect: io_connect_t = 0
+        let kr = IOServiceOpen(first, mach_task_self_, 0, &connect)
+        guard kr == KERN_SUCCESS, connect != 0 else {
+            if connect != 0 { IOServiceClose(connect) }
+            IOObjectRelease(first)
             return .openFailed(kr)
         }
+        service = first
+        connection = connect
         return .opened
     }
 
+    /// Idempotent: closes the connection, then releases the service.
     func close() {
-        if connection != 0 { IOServiceClose(connection); connection = 0 }
-        if service != 0 { IOObjectRelease(service); service = 0 }
+        if connection != 0 {
+            IOServiceClose(connection)
+            connection = 0
+        }
+        if service != 0 {
+            IOObjectRelease(service)
+            service = 0
+        }
     }
 
-    /// The io_service_t of the provider, so Identity can walk up the IORegistry
-    /// (ALCUserClientProvider -> IOHDACodecDevice -> AppleHDAController -> HDEF).
+    /// The held provider service, or 0. Owned by this client; do not release.
     var providerService: io_service_t { service }
 
     // MARK: - Verb conduit (GET verbs only)
@@ -85,22 +94,25 @@ final class VerbClient {
         conduit.get(nid, .pinWidgetControl)
     }
 
-    /// The transport: reached only from ReadOnlyVerbConduit after the
-    /// allowlist check.
+    /// The only transport to the codec. Reached solely through the
+    /// ReadOnlyVerbConduit after its GET-verb allowlist check.
     private func callUserClient(nid: UInt32, verb: UInt32, param: UInt32) -> UInt32? {
         guard connection != 0 else { return nil }
-        var input: [UInt64] = [UInt64(nid), UInt64(verb), UInt64(param)]
-        var output: UInt64 = 0
+
+        let input: [UInt64] = [UInt64(nid), UInt64(verb), UInt64(param)]
+        var output: [UInt64] = [0]
         var outputCount: UInt32 = 1
-        let kr = IOConnectCallScalarMethod(connection, kMethodExecuteVerb, &input, 3, &output, &outputCount)
-        if kr != KERN_SUCCESS {
+        let kr = IOConnectCallScalarMethod(connection, kMethodExecuteVerb,
+                                           input, UInt32(input.count),
+                                           &output, &outputCount)
+        guard kr == KERN_SUCCESS else {
             Log.shared.error("HDA GET verb failed (kr=\(kr))")
             return nil
         }
-        let r = UInt32(truncatingIfNeeded: output)
-        if r == ALC_PROVIDER_ERROR_RESPONSE {
+        let value = UInt32(truncatingIfNeeded: output[0])
+        if value == ALC_PROVIDER_ERROR_RESPONSE {
             Log.shared.error("HDA GET verb not executed: AppleALC provider not ready for verbs")
         }
-        return r
+        return value
     }
 }

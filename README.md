@@ -114,6 +114,6 @@ AlderLakeAudio builds on the work of others:
 - [AppleALC](https://github.com/acidanthera/AppleALC), [Lilu](https://github.com/acidanthera/Lilu) and [MacKernelSDK](https://github.com/acidanthera/MacKernelSDK) by vit9696 and the Acidanthera contributors.
 - [TGLDmic](https://github.com/labrouss/TGLDmic) by Konstantinos (labrouss) and contributors, and the Enhanced fork it was derived from.
 - [Sound Open Firmware](https://github.com/thesofproject/sof-bin) by Intel and the SOF community.
-- [MicFix](https://github.com/WingLim/MicFix) by WingLim, the reference for AudioService's use of the AppleALC verb interface.
+- [MicFix](https://github.com/WingLim/MicFix) by WingLim, an early technical reference for AudioService. [NOTICE](NOTICE) records which parts it influenced and how they were rewritten.
 
 Official compiled releases may be installed and used for personal, non-commercial use. The original source code and documentation of this project, including the files it added to TGLDmic and its modifications to TGLDmic files, are copyright (c) 2026 Asaad Khan, all rights reserved. AppleALC, TGLDmic and the Intel firmware keep their own licenses. [NOTICE](NOTICE) lists which parts come from which project. See also [LICENSE](LICENSE) and [LICENSES](LICENSES/).

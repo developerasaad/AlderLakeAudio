@@ -61,7 +61,7 @@ final class JackObserver {
     func start() {
         say(.event, "AudioService jack observer started (read-only: GET " +
             "0xF09/0xF07/0xF1C only); opening " +
-            "\(ALCVERB_PROVIDER) (\(LifecycleTiming.verbOpenOffsetsMs.count) attempts within " +
+            "\(alcUserClientProviderClass) (\(LifecycleTiming.verbOpenOffsetsMs.count) attempts within " +
             "\(LifecycleTiming.verbOpenDeadlineMs) ms)")
         attemptOpen(1)
     }
@@ -80,7 +80,7 @@ final class JackObserver {
         }
         guard let next = LifecycleTiming.verbOpenOffsetMs(attempt: n + 1) else {
             fatal("verbClientUnavailable",
-                  "\(ALCVERB_PROVIDER) not available within \(LifecycleTiming.verbOpenDeadlineMs) ms of agent " +
+                  "\(alcUserClientProviderClass) not available within \(LifecycleTiming.verbOpenDeadlineMs) ms of agent " +
                   "start (\(JackObserver.describe(r)), \(n) attempts); reported failure state, exiting")
             return
         }

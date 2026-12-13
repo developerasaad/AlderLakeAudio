@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Asaad Khan.
 // All rights reserved.
-// The ALCVERB_PROVIDER constant name is the one MicFix by WingLim uses. See NOTICE.
 
 import Foundation
-// The AppleALC verb user client provider class.
-let ALCVERB_PROVIDER = "ALCUserClientProvider"
+/// IOKit class name of AppleALC's verb user-client provider
+/// (AppleALC/ALCUserClientProvider). AppleALC defines this identifier.
+let alcUserClientProviderClass = "ALCUserClientProvider"
 
-// kMethodExecuteVerb selector on ALCUserClient (3 scalar in, 1 scalar out).
+/// Selector of ALCUserClient's execute-verb method, the first entry of the
+/// method enum in AppleALC/UserKernelShared.h (3 scalar inputs, 1 scalar output).
 let kMethodExecuteVerb: UInt32 = 0

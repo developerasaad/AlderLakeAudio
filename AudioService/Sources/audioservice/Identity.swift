@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Asaad Khan.
 // All rights reserved.
-// The IORegistry parent walk from ALCUserClientProvider to HDEF was derived from
-// MicFix by WingLim (https://github.com/WingLim/MicFix), which declares no
-// license. See NOTICE.
+// The IORegistry walk in read(fromProvider:) was reimplemented in 0.1.3 from
+// AppleALC's provider topology. See NOTICE.
 
 import Foundation
 import IOKit
@@ -44,53 +43,50 @@ enum Identity {
         return nil
     }
 
-    private static func parent(_ entry: io_registry_entry_t) -> io_registry_entry_t {
+    /// Parent of `entry` in the IOService plane (caller releases), or 0.
+    private static func parent(of entry: io_registry_entry_t) -> io_registry_entry_t {
         var p: io_registry_entry_t = 0
-        IORegistryEntryGetParentEntry(entry, kIOServicePlane, &p)
+        guard IORegistryEntryGetParentEntry(entry, kIOServicePlane, &p) == KERN_SUCCESS else { return 0 }
         return p
     }
 
-    /// Read the full hardware identity starting from the verb-client provider
-    /// service. Returns nil if the IORegistry walk cannot find the needed nodes.
+    /// Read the hardware identity starting from the held ALCUserClientProvider
+    /// (child of IOHDACodecDevice -> AppleHDAController -> HDEF IOPCIDevice).
+    /// Validation is left to the caller.
     static func read(fromProvider provider: io_service_t) -> HardwareIdentity? {
         guard provider != 0 else { return nil }
 
-        let codecDevice = parent(provider)          // IOHDACodecDevice
-        guard codecDevice != 0 else { return nil }
-        let controller = parent(codecDevice)         // AppleHDAController
-        let pciDevice = controller != 0 ? parent(controller) : 0  // HDEF (PCI)
+        let codec = parent(of: provider)
+        guard codec != 0 else { return nil }
+        defer { IOObjectRelease(codec) }
 
-        defer {
-            if codecDevice != 0 { IOObjectRelease(codecDevice) }
-            if controller != 0 { IOObjectRelease(controller) }
-            if pciDevice != 0 { IOObjectRelease(pciDevice) }
-        }
+        let controller = parent(of: codec)
+        defer { if controller != 0 { IOObjectRelease(controller) } }
 
-        // Codec vendor+device, e.g. 0x10EC0256 for ALC256.
-        let codecVD = readUInt32(codecDevice, "IOHDACodecVendorID") ?? 0
+        let pciNode = controller != 0 ? parent(of: controller) : 0
+        defer { if pciNode != 0 { IOObjectRelease(pciNode) } }
 
-        // PCI controller + subsystem 4-tuple from the HDEF PCI node.
-        let pciRoot = pciDevice != 0 ? pciDevice : provider
-        let vendor = readUInt32(pciRoot, "vendor-id") ?? 0
-        let device = readUInt32(pciRoot, "device-id") ?? 0
-        let subVendor = readUInt32(pciRoot, "subsystem-vendor-id") ?? 0
-        let subDevice = readUInt32(pciRoot, "subsystem-id") ?? 0
+        let pciSource = pciNode != 0 ? pciNode : provider
 
-        // Codec subsystem id: prefer an explicit codec property; otherwise
-        // compose from the PCI subsystem (they coincide on this board:
-        // 0x1462 << 16 | 0x13FE == 0x146213FE).
-        let codecSubsys = readUInt32(codecDevice, "IOHDACodecSubsystemID")
-            ?? ((subVendor << 16) | subDevice)
+        let codecVendorDevice = readUInt32(codec, "IOHDACodecVendorID") ?? 0
+        let vendor = readUInt32(pciSource, "vendor-id") ?? 0
+        let device = readUInt32(pciSource, "device-id") ?? 0
+        let subsysVendor = readUInt32(pciSource, "subsystem-vendor-id") ?? 0
+        let subsysDevice = readUInt32(pciSource, "subsystem-id") ?? 0
 
-        // Selected AppleALC layout id (alc-layout-id injected by OpenCore).
-        let layout = readUInt32(pciRoot, "alc-layout-id")
-            ?? readUInt32(codecDevice, "alc-layout-id")
+        let codecSubsystem = readUInt32(codec, "IOHDACodecSubsystemID")
+            ?? ((subsysVendor << 16) | subsysDevice)
+        let layoutId = readUInt32(pciSource, "alc-layout-id")
+            ?? readUInt32(codec, "alc-layout-id")
             ?? 0
 
-        let pci = PciIdentity(vendor: vendor & 0xFFFF, device: device & 0xFFFF,
-                              subsysVendor: subVendor & 0xFFFF,
-                              subsysDevice: subDevice & 0xFFFF)
-        return HardwareIdentity(pci: pci, codecVendorDevice: codecVD,
-                                codecSubsystem: codecSubsys, layoutId: layout)
+        let pci = PciIdentity(vendor: vendor & 0xFFFF,
+                              device: device & 0xFFFF,
+                              subsysVendor: subsysVendor & 0xFFFF,
+                              subsysDevice: subsysDevice & 0xFFFF)
+        return HardwareIdentity(pci: pci,
+                                codecVendorDevice: codecVendorDevice,
+                                codecSubsystem: codecSubsystem,
+                                layoutId: layoutId)
     }
 }

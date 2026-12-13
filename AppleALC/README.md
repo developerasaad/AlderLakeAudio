@@ -15,7 +15,7 @@ Other codecs, layouts and macOS versions that the upstream project supports are 
 
 AppleHDA keeps control of speaker and headphone switching. Lilu is required and must load before AppleALC.
 
-The AppleALC source code is unchanged from upstream. Its controller, codec, vendor and digital-audio handling work as one patching mechanism and are kept as they are; only the resources, the AppleALCU variant and unused files are removed. `ALCUserClient` and `alc-verb` provide the read-only verb access AudioService uses.
+The AppleALC source code is unchanged from upstream. Its controller, codec, vendor and digital-audio handling work as one patching mechanism and are kept as they are; only the resources, the AppleALCU variant, the standalone `alc-verb` command-line tool and unused files are removed. AudioService sends its read-only verb queries through the `ALCUserClientProvider` and `ALCUserClient` kernel interface, which is part of the AppleALC kext.
 
 ## Use
 

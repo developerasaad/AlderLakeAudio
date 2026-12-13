@@ -7,8 +7,6 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		0135B2EF2536401B005DDE7F /* main.c in Sources */ = {isa = PBXBuildFile; fileRef = 0135B2EE2536401B005DDE7F /* main.c */; };
-		0135B2FE2536406E005DDE7F /* UserKernelShared.h in Headers */ = {isa = PBXBuildFile; fileRef = 01ACCCE325362AC2007704ED /* UserKernelShared.h */; };
 		01ACCCDF25362A8A007704ED /* ALCUserClient.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 01ACCCDD25362A8A007704ED /* ALCUserClient.cpp */; };
 		01ACCCE025362A8A007704ED /* ALCUserClient.hpp in Headers */ = {isa = PBXBuildFile; fileRef = 01ACCCDE25362A8A007704ED /* ALCUserClient.hpp */; };
 		01ACCCE425362AC2007704ED /* UserKernelShared.h in Headers */ = {isa = PBXBuildFile; fileRef = 01ACCCE325362AC2007704ED /* UserKernelShared.h */; };
@@ -25,13 +23,6 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
-		0135B2F72536402D005DDE7F /* PBXContainerItemProxy */ = {
-			isa = PBXContainerItemProxy;
-			containerPortal = 1C748C1E1C21952C0024EED2 /* Project object */;
-			proxyType = 1;
-			remoteGlobalIDString = 0135B2EB2536401B005DDE7F;
-			remoteInfo = "alc-verb";
-		};
 		1CD5B2C31C89CF4E00E45373 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 1C748C1E1C21952C0024EED2 /* Project object */;
@@ -42,15 +33,6 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
-		0135B2EA2536401B005DDE7F /* CopyFiles */ = {
-			isa = PBXCopyFilesBuildPhase;
-			buildActionMask = 2147483647;
-			dstPath = /usr/share/man/man1/;
-			dstSubfolderSpec = 0;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 1;
-		};
 		1C642F521C8F157A006B4C51 /* CopyFiles */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
@@ -73,9 +55,6 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		0135B2EC2536401B005DDE7F /* alc-verb */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "alc-verb"; sourceTree = BUILT_PRODUCTS_DIR; };
-		0135B2EE2536401B005DDE7F /* main.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = main.c; sourceTree = "<group>"; };
-		0135B2FC25364053005DDE7F /* hdaverb.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = hdaverb.h; sourceTree = "<group>"; };
 		01ACCCDD25362A8A007704ED /* ALCUserClient.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = ALCUserClient.cpp; sourceTree = "<group>"; };
 		01ACCCDE25362A8A007704ED /* ALCUserClient.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = ALCUserClient.hpp; sourceTree = "<group>"; };
 		01ACCCE325362AC2007704ED /* UserKernelShared.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = UserKernelShared.h; sourceTree = "<group>"; };
@@ -117,13 +96,6 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
-		0135B2E92536401B005DDE7F /* Frameworks */ = {
-			isa = PBXFrameworksBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 		1C748C231C21952C0024EED2 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -141,15 +113,6 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		0135B2ED2536401B005DDE7F /* alc-verb */ = {
-			isa = PBXGroup;
-			children = (
-				0135B2EE2536401B005DDE7F /* main.c */,
-				0135B2FC25364053005DDE7F /* hdaverb.h */,
-			);
-			path = "alc-verb";
-			sourceTree = "<group>";
-		};
 		01ACCCDC25362A7B007704ED /* ALCUserClient */ = {
 			isa = PBXGroup;
 			children = (
@@ -187,7 +150,6 @@
 				1C748C291C21952C0024EED2 /* AppleALC */,
 				CE405EC81E49DD7B00AA0B3D /* SDK */,
 				1CD5B2BD1C89CF2D00E45373 /* ResourceConverter */,
-				0135B2ED2536401B005DDE7F /* alc-verb */,
 				1C748C281C21952C0024EED2 /* Products */,
 				CE8DA0882517C489008C44E8 /* Frameworks */,
 			);
@@ -199,7 +161,6 @@
 			children = (
 				1C748C271C21952C0024EED2 /* AppleALC.kext */,
 				1CD5B2BC1C89CF2D00E45373 /* ResourceConverter */,
-				0135B2EC2536401B005DDE7F /* alc-verb */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -298,14 +259,6 @@
 /* End PBXGroup section */
 
 /* Begin PBXHeadersBuildPhase section */
-		0135B2FD25364062005DDE7F /* Headers */ = {
-			isa = PBXHeadersBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-				0135B2FE2536406E005DDE7F /* UserKernelShared.h in Headers */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 		1C748C241C21952C0024EED2 /* Headers */ = {
 			isa = PBXHeadersBuildPhase;
 			buildActionMask = 2147483647;
@@ -321,24 +274,6 @@
 /* End PBXHeadersBuildPhase section */
 
 /* Begin PBXNativeTarget section */
-		0135B2EB2536401B005DDE7F /* alc-verb */ = {
-			isa = PBXNativeTarget;
-			buildConfigurationList = 0135B2F32536401B005DDE7F /* Build configuration list for PBXNativeTarget "alc-verb" */;
-			buildPhases = (
-				0135B2FD25364062005DDE7F /* Headers */,
-				0135B2E82536401B005DDE7F /* Sources */,
-				0135B2E92536401B005DDE7F /* Frameworks */,
-				0135B2EA2536401B005DDE7F /* CopyFiles */,
-			);
-			buildRules = (
-			);
-			dependencies = (
-			);
-			name = "alc-verb";
-			productName = "alc-verb";
-			productReference = 0135B2EC2536401B005DDE7F /* alc-verb */;
-			productType = "com.apple.product-type.tool";
-		};
 		1C748C261C21952C0024EED2 /* AppleALC */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 1C748C311C21952C0024EED2 /* Build configuration list for PBXNativeTarget "AppleALC" */;
@@ -354,7 +289,6 @@
 			buildRules = (
 			);
 			dependencies = (
-				0135B2F82536402D005DDE7F /* PBXTargetDependency */,
 				1CD5B2C41C89CF4E00E45373 /* PBXTargetDependency */,
 			);
 			name = AppleALC;
@@ -389,10 +323,6 @@
 				LastUpgradeCheck = 1250;
 				ORGANIZATIONNAME = vit9696;
 				TargetAttributes = {
-					0135B2EB2536401B005DDE7F = {
-						CreatedOnToolsVersion = 12.0.1;
-						ProvisioningStyle = Manual;
-					};
 					1C748C261C21952C0024EED2 = {
 						CreatedOnToolsVersion = 7.2;
 					};
@@ -416,7 +346,6 @@
 			targets = (
 				1C748C261C21952C0024EED2 /* AppleALC */,
 				1CD5B2BB1C89CF2D00E45373 /* ResourceConverter */,
-				0135B2EB2536401B005DDE7F /* alc-verb */,
 			);
 		};
 /* End PBXProject section */
@@ -463,7 +392,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/bash;
-			shellScript = "cd \"${TARGET_BUILD_DIR}\"\n\ndist=(\"$FULL_PRODUCT_NAME\")\ndist+=(\"alc-verb\")\nif [ -d \"$DWARF_DSYM_FILE_NAME\" ]; then dist+=(\"$DWARF_DSYM_FILE_NAME\"); fi\n\narchive=\"${PRODUCT_NAME}-${MODULE_VERSION}-$(echo $CONFIGURATION | tr /a-z/ /A-Z/).zip\"\nrm -rf *.zip\n\nstrip -S \"${EXECUTABLE_PATH}\"\nif [ \"$CONFIGURATION\" == \"Release\" ]; then\n  strip -x -T \"${EXECUTABLE_PATH}\" &>/dev/null || strip -x \"${EXECUTABLE_PATH}\"\nfi\n\nif [ -z \"${OVERRIDE_PYTHON3}\" ]; then\n  # Use whatever is in PATH\n  OVERRIDE_PYTHON3=python3\nfi\n\nif [[ \"$ARCHS\" == *\"ACID32\"* ]]; then\n  \"${OVERRIDE_PYTHON3}\" ${SRCROOT}/clang32/fix-macho32 \"${EXECUTABLE_PATH}\" || exit 1\nfi\n\nzip -qry -FS \"${archive}\" \"${dist[@]}\"\n";
+			shellScript = "cd \"${TARGET_BUILD_DIR}\"\n\ndist=(\"$FULL_PRODUCT_NAME\")\nif [ -d \"$DWARF_DSYM_FILE_NAME\" ]; then dist+=(\"$DWARF_DSYM_FILE_NAME\"); fi\n\narchive=\"${PRODUCT_NAME}-${MODULE_VERSION}-$(echo $CONFIGURATION | tr /a-z/ /A-Z/).zip\"\nrm -rf *.zip\n\nstrip -S \"${EXECUTABLE_PATH}\"\nif [ \"$CONFIGURATION\" == \"Release\" ]; then\n  strip -x -T \"${EXECUTABLE_PATH}\" &>/dev/null || strip -x \"${EXECUTABLE_PATH}\"\nfi\n\nif [ -z \"${OVERRIDE_PYTHON3}\" ]; then\n  # Use whatever is in PATH\n  OVERRIDE_PYTHON3=python3\nfi\n\nif [[ \"$ARCHS\" == *\"ACID32\"* ]]; then\n  \"${OVERRIDE_PYTHON3}\" ${SRCROOT}/clang32/fix-macho32 \"${EXECUTABLE_PATH}\" || exit 1\nfi\n\nzip -qry -FS \"${archive}\" \"${dist[@]}\"\n";
 		};
 		CEBAEC1E20764C0B00CE3744 /* Merge Pinconfigs */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -482,14 +411,6 @@
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		0135B2E82536401B005DDE7F /* Sources */ = {
-			isa = PBXSourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-				0135B2EF2536401B005DDE7F /* main.c in Sources */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 		1C748C221C21952C0024EED2 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -514,11 +435,6 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
-		0135B2F82536402D005DDE7F /* PBXTargetDependency */ = {
-			isa = PBXTargetDependency;
-			target = 0135B2EB2536401B005DDE7F /* alc-verb */;
-			targetProxy = 0135B2F72536402D005DDE7F /* PBXContainerItemProxy */;
-		};
 		1CD5B2C41C89CF4E00E45373 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 1CD5B2BB1C89CF2D00E45373 /* ResourceConverter */;
@@ -527,81 +443,6 @@
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
-		0135B2F02536401B005DDE7F /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				CLANG_ANALYZER_NONNULL = YES;
-				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
-				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
-				CLANG_ENABLE_MODULES = YES;
-				CLANG_ENABLE_OBJC_ARC = YES;
-				CLANG_ENABLE_OBJC_WEAK = YES;
-				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
-				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
-				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
-				CODE_SIGN_STYLE = Manual;
-				COPY_PHASE_STRIP = NO;
-				DEVELOPMENT_TEAM = "";
-				GCC_C_LANGUAGE_STANDARD = gnu11;
-				GCC_DYNAMIC_NO_PIC = NO;
-				MACOSX_DEPLOYMENT_TARGET = 10.5;
-				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
-				MTL_FAST_MATH = YES;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				PROVISIONING_PROFILE_SPECIFIER = "";
-			};
-			name = Debug;
-		};
-		0135B2F12536401B005DDE7F /* Sanitize */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				CLANG_ANALYZER_NONNULL = YES;
-				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
-				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
-				CLANG_ENABLE_MODULES = YES;
-				CLANG_ENABLE_OBJC_ARC = YES;
-				CLANG_ENABLE_OBJC_WEAK = YES;
-				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
-				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
-				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
-				CODE_SIGN_STYLE = Manual;
-				COPY_PHASE_STRIP = NO;
-				DEVELOPMENT_TEAM = "";
-				ENABLE_NS_ASSERTIONS = NO;
-				GCC_C_LANGUAGE_STANDARD = gnu11;
-				MACOSX_DEPLOYMENT_TARGET = 10.5;
-				MTL_ENABLE_DEBUG_INFO = NO;
-				MTL_FAST_MATH = YES;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				PROVISIONING_PROFILE_SPECIFIER = "";
-			};
-			name = Sanitize;
-		};
-		0135B2F22536401B005DDE7F /* Release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				CLANG_ANALYZER_NONNULL = YES;
-				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
-				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
-				CLANG_ENABLE_MODULES = YES;
-				CLANG_ENABLE_OBJC_ARC = YES;
-				CLANG_ENABLE_OBJC_WEAK = YES;
-				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
-				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
-				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
-				CODE_SIGN_STYLE = Manual;
-				COPY_PHASE_STRIP = NO;
-				DEVELOPMENT_TEAM = "";
-				ENABLE_NS_ASSERTIONS = NO;
-				GCC_C_LANGUAGE_STANDARD = gnu11;
-				MACOSX_DEPLOYMENT_TARGET = 10.5;
-				MTL_ENABLE_DEBUG_INFO = NO;
-				MTL_FAST_MATH = YES;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				PROVISIONING_PROFILE_SPECIFIER = "";
-			};
-			name = Release;
-		};
 		1C748C2F1C21952C0024EED2 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -1068,16 +909,6 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		0135B2F32536401B005DDE7F /* Build configuration list for PBXNativeTarget "alc-verb" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				0135B2F02536401B005DDE7F /* Debug */,
-				0135B2F12536401B005DDE7F /* Sanitize */,
-				0135B2F22536401B005DDE7F /* Release */,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Release;
-		};
 		1C748C211C21952C0024EED2 /* Build configuration list for PBXProject "AppleALC" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
