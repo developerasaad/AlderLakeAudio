@@ -12,9 +12,10 @@ AppleALC
     Source: https://github.com/acidanthera/AppleALC
     Baseline: commit ff01db21749271916d44605503499ceaa61d94b2.
     The AppleALC source code is unchanged from the baseline. This project
-    reduced the codec resources to the Realtek ALC256 and changed the resource
-    and project files listed below. AppleALC keeps its name and bundle
-    identifier.
+    reduced the codec resources to the Realtek ALC256, removed the AppleALCU
+    build target, the codec dumps of other machines and the wiki-table tool,
+    and changed the resource and project files listed below. AppleALC keeps
+    its name and bundle identifier.
     - Resources/ALC256/layout200.xml and Resources/ALC256/Platforms200.xml are
       adapted from the upstream ALC256 layouts (layout 88, 95, 97 and
       Platforms 67, 99) and remain under AppleALC's BSD-3-Clause license.
