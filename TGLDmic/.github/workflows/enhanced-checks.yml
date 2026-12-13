@@ -1,0 +1,93 @@
+name: Enhanced source checks
+on:
+  push:
+    branches: ['enhanced-*', main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  observer-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Passive collector syntax
+        run: |
+          bash -n tools/collect-enhanced-hardware.sh
+          bash -n tools/collect-acer-dmic.sh
+      - name: Source contract checks
+        run: python3 -m unittest discover -s tests -v
+      - name: Compile and run host checks
+        run: c++ -std=c++17 -Wall -Wextra -Werror -Ikext/TGLDmic tests/host_checks.cpp -o /tmp/host_checks && /tmp/host_checks
+      - name: Test HAL PCM conversion
+        run: c++ -std=c++17 -Wall -Wextra -Werror tests/host_audio.cpp -o /tmp/host_audio && /tmp/host_audio
+      - name: Verify official ADL firmware candidate
+        run: python3 tools/verify-adl-firmware.py /tmp/sof-adl.ri --fetch
+      - name: Generate and compile firmware source
+        run: |
+          python3 tools/gen-fw.py --adl /tmp/sof-adl.ri -o /tmp/adl.c
+          cc -Wall -Wextra -Werror -c /tmp/adl.c -o /tmp/adl.o
+  intel-build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: MacKernelSDK
+        run: git clone --depth 1 https://github.com/acidanthera/MacKernelSDK
+      - name: Build experimental ADL kext with pinned firmware
+        run: |
+          python3 tools/verify-adl-firmware.py "$RUNNER_TEMP/sof-adl.ri" --fetch
+          make -C kext SDK="$GITHUB_WORKSPACE/MacKernelSDK" FW_ADL="$RUNNER_TEMP/sof-adl.ri"
+          make -C hal
+          plutil -lint kext/build/TGLDmic.kext/Contents/Info.plist hal/build/TGLDmic.driver/Contents/Info.plist
+          nm kext/build/TGLDmic.kext/Contents/MacOS/TGLDmic | grep kSofAdlRiSize
+      - name: Verify HAL native source property contract
+        run: |
+          clang++ -arch x86_64 -std=c++17 -Wall -Wextra -Wno-unused-parameter tests/hal_source_contract.cpp -framework CoreAudio -framework CoreFoundation -framework IOKit -o /tmp/hal_source_contract
+          /tmp/hal_source_contract
+          clang -arch x86_64 -Wall -Wextra tools/inspect-rc3-source.c -framework CoreAudio -framework CoreFoundation -o /tmp/inspect-rc3-source
+          bash -n tools/install-rc3-hal.sh tools/rollback-rc3-hal.sh tools/validate-rc3-siri.sh
+      - name: Package final Acer release
+        run: |
+          bash -n tools/install-final.sh tools/uninstall-final.sh
+          D=dist/TGLDmic-Enhanced-v1.0.0-Acer
+          mkdir -p "$D"
+          cp -R kext/build/TGLDmic.kext hal/build/TGLDmic.driver "$D/"
+          cp /tmp/inspect-rc3-source tools/validate-rc3-siri.sh "$D/"
+          cp tools/install-final.sh "$D/install.sh"
+          cp tools/uninstall-final.sh "$D/uninstall.sh"
+          cp README.md README.pt-BR.md CHANGELOG.md LICENSE docs/INSTALL-ACER.md "$D/"
+          cp firmware/LICENCE.Intel "$D/LICENCE.Intel"
+          curl --fail --location --silent --show-error https://raw.githubusercontent.com/thesofproject/sof-bin/68300546a0279f7b244c223606bfcf760c00136f/LICENCE.Intel -o "$D/SOF-2.2-LICENCE.Intel"
+          chmod +x "$D"/install.sh "$D"/uninstall.sh "$D"/inspect-rc3-source
+          (cd "$D" && shasum -a 256 TGLDmic.kext/Contents/MacOS/TGLDmic TGLDmic.kext/Contents/Info.plist TGLDmic.driver/Contents/MacOS/TGLDmic TGLDmic.driver/Contents/Info.plist inspect-rc3-source > SHA256SUMS.txt)
+          (cd dist && ditto -c -k --keepParent TGLDmic-Enhanced-v1.0.0-Acer TGLDmic-Enhanced-v1.0.0-Acer.zip && shasum -a 256 TGLDmic-Enhanced-v1.0.0-Acer.zip > TGLDmic-Enhanced-v1.0.0-Acer.zip.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TGLDmic-Enhanced-v1.0.0-Acer
+          path: |
+            dist/TGLDmic-Enhanced-v1.0.0-Acer.zip
+            dist/TGLDmic-Enhanced-v1.0.0-Acer.zip.sha256
+  publish-final:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [observer-contract, intel-build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: TGLDmic-Enhanced-v1.0.0-Acer
+          path: dist
+      - name: Publish final release once
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum -c TGLDmic-Enhanced-v1.0.0-Acer.zip.sha256
+          if gh release view v1.0.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release exists; no overwrite"
+            exit 0
+          fi
+          gh release create v1.0.0 TGLDmic-Enhanced-v1.0.0-Acer.zip TGLDmic-Enhanced-v1.0.0-Acer.zip.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "TGLDmic-Enhanced v1.0.0 — Acer Aspire 5 A515-57 / Intel SST DMIC / ALC256" --notes-file ../docs/RELEASE-v1.0.0.md --latest
