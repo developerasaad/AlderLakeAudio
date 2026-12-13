@@ -8,3 +8,8 @@ This repository was initialized from source snapshots rather than imported Git a
 The following commits replay the locally developed changes from those baselines with
 original author and author-date metadata. The source snapshots do not claim authorship
 of upstream code. Full upstream copyright notices and licences are retained.
+
+- MSIJackAgent and MSIRoutingCoordinator were supplied without Git metadata. Their
+  current source snapshots and repository-local notices are imported in the following
+  commit. No historical authorship or dates are asserted beyond the preserved file
+  notices and provenance documentation.

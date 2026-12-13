@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  LaunchAgent for the MSI Modern 14 C12MO Jack_Event_Path agent (task 6.6).
+
+  Installed later by task 14.1. A LaunchAgent (per-user Aqua session), NOT a
+  LaunchDaemon: the agent registers a CoreAudio property listener, which needs
+  the per-user coreaudiod session — the same reason MicFix and JackSwitch run as
+  user LaunchAgents. The Darwin notification it publishes is system-wide, so a
+  root-side observer can still receive it.
+
+  The agent self-gates to the exact MSI hardware identity and sends no verb on
+  any other machine. On the MSI it is observational (task 6.6, version 2.0.0):
+  GET verbs only (0xF09, 0xF07, 0xF1C), no codec writes.
+  Plug policy (task 6.6 any-plug, owner decision): the plug-policy option
+  any-plug-headset in ProgramArguments reports any plug in the combo jack as
+  Headset (0x21 sense decides; 0x19 is logged only), so the routing
+  coordinator selects the headset mic on insertion and the internal mic on
+  removal. A 3-pole plug is also reported as Headset. For 3-pole earphones
+  change the last argument to pin-sense (0x21 + 0x19 rule with the 700 ms
+  re-check) and rebuild with scripts/build-all.sh: install.sh only installs
+  the manifest's plist. (No double hyphen may appear inside this comment.)
+
+  Restart policy (task 13.1, evidence/lifecycle-timing.md):
+    RunAtLoad         start at login: the boot/login check (Req 5.7, 12.1).
+    KeepAlive         restart after a crash (Crashed=true) or a non-zero exit
+                      (SuccessfulExit=false). A clean exit (status 0) after a
+                      reported fatal failure (MSI gate mismatch, identity
+                      unreadable, verb client missing at its 8 s deadline) and
+                      the exit on SIGTERM/SIGINT are not restarted.
+    ThrottleInterval  at least 10 s between launches, so a crashing agent
+                      restarts at most 6 times a minute, never in a tight loop.
+
+  Installed by scripts/install.sh (task 14.1) as a root-owned file in
+  /Library/LaunchAgents/; the root-owned binary is
+  /Library/Application Support/MSIAudio/bin/MSIJackAgent.
+  Logging (task 13.2): no StandardOutPath/StandardErrorPath. The agent logs to
+  the unified log, subsystem com.msi.jackagent, which the system rotates and
+  bounds (read it with log show and a subsystem predicate); the old /tmp
+  log file grew without a bound. stdout/stderr go to /dev/null under launchd.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.msi.jackagent</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Library/Application Support/MSIAudio/bin/MSIJackAgent</string>
+		<string>start</string>
+		<string>--plug-policy</string>
+		<string>any-plug-headset</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+		<key>Crashed</key>
+		<true/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+	<key>ProcessType</key>
+	<string>Background</string>
+</dict>
+</plist>

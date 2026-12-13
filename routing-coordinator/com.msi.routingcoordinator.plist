@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  LaunchAgent for the MSI Modern 14 C12MO Routing_Coordinator (task 11.7).
+  Installed by task 14.1. A per-user LaunchAgent, not a LaunchDaemon: default
+  devices and property listeners belong to the user's coreaudiod session, and
+  the jack agent's per-user payload is in the same home directory. It starts
+  at login (RunAtLoad), which is the boot/login routing trigger (Req 12.1).
+
+  Event-driven: it sleeps in its run loop until a CoreAudio property
+  notification, a com.msi.jackagent.jackstate notification, or wake. It opens
+  no audio stream (Req 10.13). On non-MSI hardware it finds no layout 200
+  output, no headset mic and no MSI DMIC, so it has nothing to select.
+
+  Restart policy (task 13.1, evidence/lifecycle-timing.md): restart after a
+  crash (Crashed=true) or a non-zero exit (SuccessfulExit=false). The clean
+  exit on SIGTERM/SIGINT (status 0, listeners removed) is not restarted.
+  ThrottleInterval: at least 10 s between launches, so repeated crashes give
+  at most 6 launches a minute.
+
+  Installed by scripts/install.sh (task 14.1) as a root-owned file in
+  /Library/LaunchAgents/; the root-owned binary is
+  /Library/Application Support/MSIAudio/bin/MSIRoutingCoordinator.
+  Logging (task 13.2): no StandardOutPath/StandardErrorPath. The agent logs to
+  the unified log, subsystem com.msi.routingcoordinator, which the system rotates and
+  bounds (read it with log show and a subsystem predicate); the old /tmp
+  log file grew without a bound. stdout/stderr go to /dev/null under launchd.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.msi.routingcoordinator</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Library/Application Support/MSIAudio/bin/MSIRoutingCoordinator</string>
+		<string>start</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+		<key>Crashed</key>
+		<true/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+</dict>
+</plist>
