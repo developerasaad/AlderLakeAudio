@@ -29,12 +29,14 @@ cp "$root/AudioService/com.asaadkhan.alderlakeaudio.service.plist" "$root/releas
 chmod 755 "$root/release/stage/root/Library/Application Support/AlderLakeAudio/audioservice"
 cp -R "$root/LICENSES" "$root/release/stage/root/Library/Application Support/AlderLakeAudio/LICENSES"
 cp "$root/NOTICE" "$root/release/stage/root/Library/Application Support/AlderLakeAudio/NOTICE"
+cp "$root/LICENSE" "$root/release/stage/root/Library/Application Support/AlderLakeAudio/LICENSE"
 pkgbuild --root "$root/release/stage/root" --scripts "$root/Packaging/scripts/install" --identifier com.asaadkhan.alderlakeaudio --version "$version" --install-location / --ownership recommended "$root/release/packages/AlderLakeAudio-component.pkg"
 productbuild --package "$root/release/packages/AlderLakeAudio-component.pkg" "$out/AlderLakeAudio.pkg"
 pkgbuild --nopayload --scripts "$root/Packaging/scripts/uninstall" --identifier com.asaadkhan.alderlakeaudio.uninstall --version "$version" "$root/release/packages/Uninstall-AlderLakeAudio-component.pkg"
 productbuild --package "$root/release/packages/Uninstall-AlderLakeAudio-component.pkg" "$out/Uninstall-AlderLakeAudio.pkg"
 cp "$root/Docs/Installation.md" "$out/Installation.md"
 cp "$root/NOTICE" "$out/NOTICE"
+cp "$root/LICENSE" "$out/LICENSE"
 cp -R "$root/LICENSES" "$out/LICENSES"
 (cd "$root/release" && ditto -c -k --keepParent "AlderLakeAudio-$version-Sequoia-x86_64" "AlderLakeAudio-$version-Sequoia-x86_64.zip")
 (cd "$root/release" && shasum -a 256 "AlderLakeAudio-$version-Sequoia-x86_64.zip" > "AlderLakeAudio-$version-Sequoia-x86_64.zip.sha256")
