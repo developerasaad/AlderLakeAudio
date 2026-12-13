@@ -29,11 +29,11 @@ class ObserverContract(unittest.TestCase):
         src = (KEXT / "TGLDmic.cpp").read_text()
         start = src.split("bool TGLDmic::start(IOService *provider) {", 1)[1]
         observer = start.split("    bar0 = pci->mapDeviceMemoryWithRegister", 1)[0]
-        # Only the opted-in MSI service and the MSI read-only observer, both of
-        # which require a matched MSI board, get past this point.
-        self.assertIn("if (!msiService && !msiObserver) {", observer)
-        self.assertIn('msiService = msiCandidate && bootArg("-tgldmicmsisvc")', observer)
-        self.assertIn("msiObserver = msiCandidate && !msiService;", observer)
+        # Only the opted-in capture service and the read-only observer, both of
+        # which require a matched board, get past this point.
+        self.assertIn("if (!captureServiceEnabled && !observerMode) {", observer)
+        self.assertIn('captureServiceEnabled = hardwareMatched && captureServiceRequested() && !bootArg("-tgldmicmsicap");', observer)
+        self.assertIn("observerMode = hardwareMatched && !captureServiceEnabled;", observer)
         self.assertIn("return true;", observer)
         for forbidden in ("mapDeviceMemory", "configWrite", "bootDsp(", "joinPowerParent(", "registerService("):
             self.assertNotIn(forbidden, observer)
@@ -41,35 +41,36 @@ class ObserverContract(unittest.TestCase):
         src = (KEXT / "DspBoot.cpp").read_text()
         boot = src.split("bool TGLDmic::bootDsp() {", 1)[1]
         guard = boot.split("bootState = 0;", 1)[0]
-        self.assertIn("if (!msiService || !msiCandidate) {", guard)
-        self.assertIn("msiService && !Lifecycle::msiStartAllowed(MsiDmic::ipc3ScriptAvailable)", guard)
+        self.assertIn("if (!captureServiceEnabled || !hardwareMatched) {", guard)
+        self.assertIn("captureServiceEnabled && !Lifecycle::captureStartAllowed(DmicHardware::ipc3ScriptAvailable)", guard)
         self.assertIn("return false;", guard)
         for forbidden in ("w32(", "dw32(", "cfgWrite", "mapDeviceMemory"):
             self.assertNotIn(forbidden, guard)
-        profile = (KEXT / "MsiDmicProfile.hpp").read_text()
+        profile = (KEXT / "DmicHardwareProfile.hpp").read_text()
         self.assertIn("constexpr bool ipc3ScriptAvailable = true;", profile)
         self.assertNotIn("constexpr bool ipc3ScriptAvailable = false;", profile)
-    def test_msi_service_uses_msi_values(self):
-        # The service replays the MSI arrays, programs the MSI SD_FMT, patches
-        # PCM_PARAMS from the MSI geometry and checks FW_READY against the MSI ABI.
+    def test_capture_service_uses_profile_values(self):
+        # The service replays the DmicHardware arrays, programs the capture SD_FMT,
+        # patches PCM_PARAMS from the capture geometry and checks FW_READY against
+        # the profile ABI.
         prof = (KEXT / "CaptureProfile.hpp").read_text()
-        msi = prof.split("constexpr DmicServiceScript kMsiScript = {", 1)[1].split("};", 1)[0]
-        for name in ("MsiDmic::setup", "MsiDmic::start", "MsiDmic::stop", "MsiDmic::teardown"):
-            self.assertIn(name, msi)
-        self.assertNotIn("nullptr", msi)
-        self.assertIn("constexpr Geometry kMsi {MsiDmic::channels, MsiDmic::frameBytes, MsiDmic::ringBytes,", prof)
+        script_block = prof.split("constexpr DmicServiceScript kCaptureScript = {", 1)[1].split("};", 1)[0]
+        for name in ("DmicHardware::setup", "DmicHardware::start", "DmicHardware::stop", "DmicHardware::teardown"):
+            self.assertIn(name, script_block)
+        self.assertNotIn("nullptr", script_block)
+        self.assertIn("constexpr Geometry kCaptureGeometry {DmicHardware::channels, DmicHardware::frameBytes, DmicHardware::ringBytes,", prof)
         cap = (KEXT / "Capture.cpp").read_text()
-        self.assertIn("CaptureProfile::patchPcmParams(buf, m.words, CaptureProfile::kMsi, (uint32_t)ptBuf.iova, capStreamTag)", cap)
+        self.assertIn("CaptureProfile::patchPcmParams(buf, m.words, CaptureProfile::kCaptureGeometry, (uint32_t)ptBuf.iova, capStreamTag)", cap)
         prepare = cap.split("bool TGLDmic::prepareCaptureStream(", 1)[1].split("\n}\n", 1)[0]
-        self.assertIn("const uint16_t fmt = CaptureProfile::kMsi.hdaFormat;", prepare)
-        self.assertIn("static_assert(SleepWake::quiesceFitsBudget(COUNT(MsiDmic::stop), COUNT(MsiDmic::teardown))", cap)
+        self.assertIn("const uint16_t fmt = CaptureProfile::kCaptureGeometry.hdaFormat;", prepare)
+        self.assertIn("static_assert(SleepWake::quiesceFitsBudget(COUNT(DmicHardware::stop), COUNT(DmicHardware::teardown))", cap)
         boot = (KEXT / "DspBoot.cpp").read_text()
-        self.assertIn("if (abi != MsiDmic::firmwareAbi) { fail(\"FW_READY ABI mismatch\", abi); break; }", boot)
+        self.assertIn("if (abi != DmicHardware::firmwareAbi) { fail(\"FW_READY ABI mismatch\", abi); break; }", boot)
         self.assertIn("const unsigned char *fwData = kSofAdlRi;", boot)
         # The firmware SHA-256 is checked before the service registers, so
         # getInfo reports CaptureReady only after a match.
         start = (KEXT / "TGLDmic.cpp").read_text().split("bool TGLDmic::start(IOService *provider) {", 1)[1]
-        self.assertLess(start.index("verifyFirmwareIntegrity(kSofAdlRi, kSofAdlRiSize, MsiDmic::firmwareBytes"),
+        self.assertLess(start.index("verifyFirmwareIntegrity(kSofAdlRi, kSofAdlRiSize, DmicHardware::firmwareBytes"),
                         start.index("registerService();"))
     def test_removed_profiles_and_boot_arguments_are_gone(self):
         self.assertFalse((KEXT / "AcerDmicProfile.hpp").exists())
@@ -83,6 +84,7 @@ class ObserverContract(unittest.TestCase):
                     '"-tgldmicdsp"', '"tgldmicdelay"', '"tgldmicfw"', '"tgldmiccoremask"', '"tgldmicsnoop"',
                     '"tgldmicin"'):
             self.assertNotIn(arg, sources)
+        self.assertIn('bootArg("-tgldmicservice")', sources)
         self.assertIn('bootArg("-tgldmicmsisvc")', sources)
         firmware = (ROOT / "tools" / "gen-fw.py").read_text()
         self.assertNotIn("kSofTglRi", firmware)
@@ -104,23 +106,23 @@ class ObserverContract(unittest.TestCase):
             # PCI Command (bus mastering) belongs to IOPCIFamily/AppleHDA (K13).
             self.assertNotIn("setBusMasterEnable", src, name)
         self.assertEqual(sources["TGLDmic.cpp"].count("configWrite"), 2)
-        guard = sources["TGLDmic.cpp"].split("bool TGLDmic::cfgWrite32(", 1)[1].split("// MSI fixed descriptor", 1)[0]
+        guard = sources["TGLDmic.cpp"].split("bool TGLDmic::cfgWrite32(", 1)[1].split("// Fixed descriptor check", 1)[0]
         self.assertEqual(guard.count("configWrite"), 2)
         self.assertEqual(guard.count("pciWriteAllowed("), 2)
-    def test_msi_policy_and_fixed_descriptors(self):
+    def test_restricted_policy_and_fixed_descriptors(self):
         src = (KEXT / "TGLDmic.cpp").read_text()
-        self.assertIn("return msiCandidate && msiService ? HdaAccess::Policy::Strict : HdaAccess::Policy::ReadOnly;", src)
-        self.assertIn("if (msiService && gate && timer) registerService();", src)
+        self.assertIn("return hardwareMatched && captureServiceEnabled ? HdaAccess::Policy::Strict : HdaAccess::Policy::ReadOnly;", src)
+        self.assertIn("if (captureServiceEnabled && gate && timer) registerService();", src)
         cap = (KEXT / "Capture.cpp").read_text().split("bool TGLDmic::startService(", 1)[1].split("\n}\n", 1)[0]
-        self.assertIn("msiSelect(false)", cap)
+        self.assertIn("selectFixedDescriptor(false)", cap)
         self.assertNotIn("for (", cap.split("if (idx==UINT32_MAX)", 1)[0])
         boot = (KEXT / "DspBoot.cpp").read_text()
         self.assertIn("w32(sd, r32(sd) | HDA::SD_CTL_RUN);", boot)
         self.assertNotIn("| HDA::SD_CTL_RUN | SD_CTL_INT_MASK", boot)
-        self.assertNotIn("HDA::SD_CTL_RUN | (msiService ? 0u : SD_CTL_INT_MASK)", boot)
-        self.assertIn("PCI_DEVC_NSNPEN)) {\n            fail(\"MSI: DEVC no-snoop (NSNPEN) clear; DEVC not written\"", boot)
+        self.assertNotIn("HDA::SD_CTL_RUN | (captureServiceEnabled ? 0u : SD_CTL_INT_MASK)", boot)
+        self.assertIn("PCI_DEVC_NSNPEN)) {\n            fail(\"DEVC no-snoop (NSNPEN) clear; DEVC not written\"", boot)
         loader = boot.split("bool TGLDmic::bootDsp() {", 1)[1]
-        self.assertIn("const HdaAccess::Selection sel = msiSelect(true);", loader)
+        self.assertIn("const HdaAccess::Selection sel = selectFixedDescriptor(true);", loader)
         # The gating sequence is the pure FailureIsolation code
         # (host-tested in tests/host_failure_isolation.cpp); gating() calls it.
         gating = boot.split("void TGLDmic::gating(bool enable) {", 1)[1].split("\n}\n", 1)[0]
@@ -130,10 +132,31 @@ class ObserverContract(unittest.TestCase):
         restore = fi.split("template <class R> bool gatingRestore(R &r, Gating &g) {", 1)[1].split("\n}\n", 1)[0]
         self.assertEqual(restore.count("HdaAccess::restoreBits("), 3)
         self.assertNotIn("savedPgctl);", restore)
-    def test_user_client_requires_the_msi_service(self):
+    def test_user_client_requires_the_capture_service(self):
         uc = (KEXT / "TGLDmicUserClient.cpp").read_text()
         start = uc.split("bool TGLDmicUserClient::start(IOService *provider) {", 1)[1].split("\n}\n", 1)[0]
-        self.assertIn("if (!owner || !owner->msiService || !trustedAudioClient || !super::start(provider))", start)
+        self.assertIn("if (!owner || !owner->captureServiceEnabled || !trustedAudioClient || !super::start(provider))", start)
+    def test_service_boot_arguments_are_one_request(self):
+        # -tgldmicservice and its earlier name -tgldmicmsisvc are read in exactly
+        # one place and combined into one request. The service flag and the
+        # identity opt-in both use that request, so either argument, or both,
+        # enables the same hardware-gated service once.
+        src = (KEXT / "TGLDmic.cpp").read_text()
+        helper = src.split("static bool captureServiceRequested() {", 1)[1].split("\n}\n", 1)[0]
+        self.assertEqual(helper.strip(), 'return bootArg("-tgldmicservice") || bootArg("-tgldmicmsisvc");')
+        sources = "\n".join(p.read_text() for p in list(KEXT.glob("*.cpp")) + list(KEXT.glob("*.hpp")))
+        self.assertEqual(sources.count('bootArg("-tgldmicservice")'), 1)
+        self.assertEqual(sources.count('bootArg("-tgldmicmsisvc")'), 1)
+        self.assertEqual(src.count("captureServiceRequested()"), 3)
+        self.assertIn('bool optedIn = captureServiceRequested() || bootArg("-tgldmicmsiboot") || bootArg("-tgldmicmsicap");', src)
+        self.assertIn("bool pciMatched = Enhanced::matchesControllerIdentity(hwVendorDevice, hwSubsystem, kSofAdlRiSize, optedIn);", src)
+        start = src.split("bool TGLDmic::start(IOService *provider) {", 1)[1]
+        self.assertEqual(start.count("captureServiceEnabled = "), 1)
+        self.assertEqual(start.count("matchHardwareProfile();"), 1)
+        # Docs name the canonical argument and keep the earlier one working.
+        install = (ROOT.parent / "Docs" / "Installation.md").read_text()
+        self.assertIn("-tgldmicservice", install)
+        self.assertIn("-tgldmicmsisvc", install)
 def re_store(line):
     """A raw volatile MMIO store in a TGLDmic.hpp helper."""
     return ("= v;" in line) and ("hda" in line or "dsp" in line)

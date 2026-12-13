@@ -5,13 +5,13 @@
 // header the kernel uses and checks it against FIPS 180-4 known-answer vectors
 // and, when given a path, against a real firmware image.
 //
-//   host_sha256                       -> run known-answer + MSI-profile checks
+//   host_sha256                       -> run known-answer + DMIC-hardware-profile checks
 //   host_sha256 <file> [expected_hex] -> also hash <file>; if expected_hex is
 //                                        given, assert it matches (exit!=0 on fail)
 //
 // Build (CLT clang++, no kernel flags): see tests/test_sha256.py.
 #include "Sha256.hpp"
-#include "MsiDmicProfile.hpp"
+#include "DmicHardwareProfile.hpp"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -47,10 +47,10 @@ int main(int argc, char **argv) {
         assert(!Sha256::equalsHex(d, "aa7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
     }
 
-    // The MSI profile's pinned firmware hash is the known Intel-signed sof-adl.ri.
-    assert(strcmp(MsiDmic::firmwareSha256,
+    // The DMIC hardware profile's pinned firmware hash is the known Intel-signed sof-adl.ri.
+    assert(strcmp(DmicHardware::firmwareSha256,
                   "294e5a51b1d3fc4ceda57780927c2a2ec95bb5d23477f879a9fb648c6c01cb30") == 0);
-    assert(MsiDmic::firmwareBytes == 525056);
+    assert(DmicHardware::firmwareBytes == 525056);
 
     printf("sha256 known-answer vectors: OK\n");
 
@@ -69,13 +69,13 @@ int main(int argc, char **argv) {
             return 1;
         }
         // When hashing the pinned firmware, confirm the embedded SHA-256 verifier
-        // would accept it against the MSI profile's pinned hash.
+        // would accept it against the DMIC hardware profile's pinned hash.
         uint8_t d[32];
         Sha256::hash(buf.data(), buf.size(), d);
         if (argc >= 3)
             printf("matches expected: yes\n");
-        if (Sha256::equalsHex(d, MsiDmic::firmwareSha256) && buf.size() == MsiDmic::firmwareBytes)
-            printf("matches MSI profile pinned firmware identity: yes\n");
+        if (Sha256::equalsHex(d, DmicHardware::firmwareSha256) && buf.size() == DmicHardware::firmwareBytes)
+            printf("matches DMIC hardware profile pinned firmware identity: yes\n");
     }
     return 0;
 }

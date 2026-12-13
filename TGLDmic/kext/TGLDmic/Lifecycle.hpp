@@ -1,20 +1,20 @@
 // Copyright (c) 2026 Asaad Khan.
 // All rights reserved.
 // Part of AlderLakeAudio. See LICENSE and NOTICE at the repository root.
-// Pure, hardware-free capture lifecycle of the TGLDmic MSI service.
+// Pure, hardware-free capture lifecycle of the TGLDmic capture service.
 //
 // The kext's gated entry points (TGLDmic::gatedStart / gatedStop in Capture.cpp)
 // run exactly this code: they build a GateIn, call Lifecycle::clientStart /
 // clientStop with an adapter whose methods call the real hardware helpers
 // (holdPower, bootDsp, pipelineStart, finish*Service, ...). The host test
 // tests/host_lifecycle.cpp drives the same templates with a recording backend,
-// so refcount, ordering, rollback and the MSI pending-IPC3 guard are verified
+// so refcount, ordering, rollback and the pending-IPC3 guard are verified
 // without a DSP. Only <stdint.h>; compiles in the kernel and on the host.
 //
 // Reference counting is two-level:
 //   * the HAL (TGLDmicDriver StartIO/StopIO) counts CoreAudio IO clients and
 //     calls the kernel start on the first and the kernel stop on the last;
-//   * the kext counts user-client starts here (`clients`). The MSI on-demand
+//   * the kext counts user-client starts here (`clients`). The on-demand
 //     service owns one capture descriptor, so it admits one kernel client at a
 //     time (Gate::Busy).
 // The pipeline is brought up on the first start and torn down on the last
@@ -25,13 +25,13 @@
 namespace Lifecycle {
 
 
-// The MSI service may start only with its IPC3 script built in. Without it the
+// The capture service may start only with its IPC3 script built in. Without it the
 // lifecycle must not power or program the DSP: no partial or fabricated bring-up.
-constexpr bool msiStartAllowed(bool ipc3ScriptAvailable) { return ipc3ScriptAvailable; }
+constexpr bool captureStartAllowed(bool ipc3ScriptAvailable) { return ipc3ScriptAvailable; }
 
 // --- Start gate: decided before any power hold, DSP, HDA or firmware access --
 enum class Gate : uint8_t {
-    Unsupported,   // not the opted-in MSI service
+    Unsupported,   // not the opted-in capture service
     PendingIpc3,
     NotReady,      // quarantined, controller not ready, or stream observation incomplete
     Busy,          // on-demand service already owned by another kernel client
@@ -40,8 +40,8 @@ enum class Gate : uint8_t {
 
 struct GateIn {
     bool serviceMode;            // a CoreAudio service is configured at all
-    bool msiService;             // MSI on-demand service (-tgldmicmsisvc)
-    bool ipc3ScriptAvailable;    // MsiDmic::ipc3ScriptAvailable
+    bool captureServiceEnabled;  // on-demand service (-tgldmicservice or -tgldmicmsisvc)
+    bool ipc3ScriptAvailable;    // DmicHardware::ipc3ScriptAvailable
     bool quarantined;            // captureQuarantined || loaderQuarantined
     bool controllerReady;        // HDA capabilities walked (TGLDmic::ready)
     bool observedEnough;         // stream-usage observation window elapsed
@@ -51,8 +51,8 @@ struct GateIn {
 constexpr uint32_t kMinObservedSamples = 15;
 
 constexpr Gate startGate(const GateIn &in, uint32_t clients) {
-    if (!in.serviceMode || !in.msiService) return Gate::Unsupported;
-    if (!msiStartAllowed(in.ipc3ScriptAvailable)) return Gate::PendingIpc3;
+    if (!in.serviceMode || !in.captureServiceEnabled) return Gate::Unsupported;
+    if (!captureStartAllowed(in.ipc3ScriptAvailable)) return Gate::PendingIpc3;
     if (in.quarantined || !in.controllerReady || !in.observedEnough) return Gate::NotReady;
     if (clients) return Gate::Busy;
     return Gate::Proceed;
@@ -104,7 +104,7 @@ StartResult start(Ops &ops, uint32_t &clients) {
 
 struct StartOutcome { Gate gate; StartResult result; };
 
-// Gate first; on refusal no Ops method is called, so a pending MSI start makes
+// Gate first; on refusal no Ops method is called, so a pending capture start makes
 // no hardware access.
 template <class Ops>
 StartOutcome clientStart(Ops &ops, const GateIn &in, uint32_t &clients) {

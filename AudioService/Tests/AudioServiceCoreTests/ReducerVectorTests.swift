@@ -19,7 +19,7 @@ final class ReducerVectorTests: XCTestCase {
             .deletingLastPathComponent()
             .appendingPathComponent("Fixtures/routing-vectors.json")
         let doc = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
-        XCTAssertEqual(doc["schema"] as? String, "msi.routing.vectors/1")
+        XCTAssertEqual(doc["schema"] as? String, "audioservice.routing.vectors/1")
         let raw = try XCTUnwrap(doc["vectors"] as? [[String: Any]])
         XCTAssertEqual(raw.count, (doc["count"] as? NSNumber)?.intValue)
         func s(_ d: [String: Any], _ k: String) -> String? { d[k] as? String }

@@ -40,7 +40,8 @@ The package does not mount or edit EFI. Make these changes yourself.
 2. In `config.plist`, under `Kernel` > `Add`, enable the kexts in this order: `Lilu.kext`, `AppleALC.kext`, `TGLDmic.kext`. Lilu is a separate download from the [Lilu releases](https://github.com/acidanthera/Lilu/releases); AppleALC requires it. The release was built against Lilu revision `05001c3`, recorded in `RELEASE-MANIFEST.json`.
 3. Remove every other audio kext and layout source: other AppleALC or AppleALCU builds, VoodooHDA, and any previous `layout-id` or `alcid` for this codec.
 4. Under `DeviceProperties` > `Add`, on the HD Audio controller (normally `PciRoot(0x0)/Pci(0x1F,0x3)`), set `layout-id` to the data value `C8000000`, which is layout 200. Setting the boot argument `alcid=200` instead has the same effect.
-5. Under `NVRAM` > `Add` > `7C436110-AB2A-4BBB-A880-FE41995C9F82`, add `-tgldmicmsisvc` to `boot-args`. The microphone driver stays inactive without it.
+5. Under `NVRAM` > `Add` > `7C436110-AB2A-4BBB-A880-FE41995C9F82`, add `-tgldmicservice` to `boot-args`. The microphone driver stays inactive without it.
+   Existing configurations that use the earlier name `-tgldmicmsisvc` keep working: TGLDmic accepts both names for the same service, and setting both has the same effect as setting one.
 6. Restart.
 
 The kernel extensions are not loaded live. Restart after every change to the EFI folder.
@@ -83,7 +84,7 @@ If the plug-in, the service or its LaunchAgent is missing or damaged, run the `A
 If audio is missing after a restart, check that:
 
 - both kexts are present in `EFI/OC/Kexts`, enabled, and listed after Lilu;
-- `layout-id` is `200` and `-tgldmicmsisvc` is in `boot-args`;
+- `layout-id` is `200` and `-tgldmicservice` (or the earlier `-tgldmicmsisvc`) is in `boot-args`;
 - no other AppleALC build is loaded.
 
 ## Uninstall
@@ -116,7 +117,7 @@ The uninstaller exits with an error and reports the reason when it cannot remove
 The uninstaller does not edit EFI. Make these changes yourself:
 
 1. Delete `AppleALC.kext` and `TGLDmic.kext` from `EFI/OC/Kexts`, and delete their entries under `Kernel` > `Add`.
-2. Remove the `layout-id` value `200` set for AlderLakeAudio, and remove `-tgldmicmsisvc` from `boot-args`.
+2. Remove the `layout-id` value `200` set for AlderLakeAudio, and remove `-tgldmicservice` (or `-tgldmicmsisvc`) from `boot-args`.
 3. If you used AppleALC before, restore that kext and its `layout-id` or `alcid` setting. If you do not need Lilu for anything else, remove it too.
 
 ### 3. Restart

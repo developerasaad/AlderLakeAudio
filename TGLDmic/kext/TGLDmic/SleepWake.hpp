@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Asaad Khan.
 // All rights reserved.
 // Part of AlderLakeAudio. See LICENSE and NOTICE at the repository root.
-// Pure, hardware-free sleep/wake transitions for the TGLDmic MSI service.
+// Pure, hardware-free sleep/wake transitions for the TGLDmic capture service.
 //
 // How the kext reaches this code (Capture.cpp, TGLDmic.cpp):
 //   * TGLDmic is an IOPM child of the HDA driver object (AppleHDAController on
-//     the MSI target), which is itself the IOPM child of the HDEF IOPCIDevice.
+//     the supported machine), which is itself the IOPM child of the HDEF IOPCIDevice.
 //     IOKit lowers a child's power before its parent's setPowerState runs and
 //     waits for the child's acknowledgement. When system sleep takes the HDA
 //     driver's power away while TGLDmic holds state 1, TGLDmic::setPowerState(0)
@@ -18,7 +18,7 @@
 //     asks for power again, and the first grant after a loss is counted by
 //     powerGranted() (no hardware access). Because powerLost() marked the
 //     firmware as lost, that start goes through the full DSP boot (bootDsp,
-//     with the MSI SHA-256, GPROCEN and DEVC checks).
+//     with the pinned SHA-256, GPROCEN and DEVC checks).
 //   * Guard<Ops> wraps the Lifecycle.hpp start/stop adapter, so
 //     Lifecycle::clientStart / clientStop honour the sleep state.
 //
@@ -31,15 +31,15 @@
 namespace SleepWake {
 
 // --- Which configurations take part ----------------------------------------
-// Inactive: no CoreAudio service (MSI read-only observer, PCI-only observer).
+// Inactive: no CoreAudio service (read-only observer, PCI-only observer).
 //   Never joins the power tree, so it gets no callback.
-// PendingIpc3: the MSI service in a build without its IPC3 script. It never
+// PendingIpc3: the capture service in a build without its IPC3 script. It never
 //   powers the DSP or holds power. Sleep and wake leave it untouched.
-// Service: the MSI service with the script.
+// Service: the capture service with the script.
 enum class Mode : uint8_t { Inactive, PendingIpc3, Service };
 constexpr Mode mode(const Lifecycle::GateIn &in) {
-    return (!in.serviceMode || !in.msiService) ? Mode::Inactive
-         : !Lifecycle::msiStartAllowed(in.ipc3ScriptAvailable) ? Mode::PendingIpc3
+    return (!in.serviceMode || !in.captureServiceEnabled) ? Mode::Inactive
+         : !Lifecycle::captureStartAllowed(in.ipc3ScriptAvailable) ? Mode::PendingIpc3
          : Mode::Service;
 }
 // --- Sleep state kept by the kext (TGLDmic::sleepState) ---------------------

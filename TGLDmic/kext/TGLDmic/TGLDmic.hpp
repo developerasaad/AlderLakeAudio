@@ -19,7 +19,7 @@
 
 struct IpcMsg;   // IpcReplay.hpp
 namespace InterfaceInfo { struct Inputs; }   // InterfaceInfo.hpp (getInfo field derivation)
-// CaptureProfile.hpp (host-tested), with the MSI descriptor.
+// CaptureProfile.hpp (host-tested), with the capture service descriptor.
 struct DmicServiceScript;
 
 // TGLDmic: digital microphone driver for the MSI Modern 14 C12MO: Intel Alder Lake PCH-P HD Audio
@@ -59,28 +59,29 @@ private:
     IOTimerEventSource *timer {nullptr};
 
     uint32_t pciId {0};
-    bool msiCandidate {false};
-    bool msiNhltMatch {false};
-    bool matchMsiProfile();
-    const char *msiGateReason {nullptr};
-    // msiService is the opted-in on-demand DSP service (-tgldmicmsisvc). It runs
-    // startService/stopService/finishService with the MSI DmicServiceScript and
-    // goes through Lifecycle::clientStart/clientStop (Lifecycle.hpp).
-    // msiDspOwned tracks DSP ownership for the power-down. A build whose MSI
-    // IPC3 script is not available (MsiDmic::ipc3ScriptAvailable false) performs
-    // no DSP/HDA write and reports a pending state.
-    bool msiService {false};
-    // The MSI read-only observer (matched board without -tgldmicmsisvc) publishes
+    bool hardwareMatched {false};
+    bool nhltMatched {false};
+    bool matchHardwareProfile();
+    const char *hardwareGateReason {nullptr};
+    // captureServiceEnabled is the opted-in on-demand DSP service (-tgldmicservice,
+    // or its earlier name -tgldmicmsisvc). It runs startService/stopService/
+    // finishService with the DmicServiceScript and goes through
+    // Lifecycle::clientStart/clientStop (Lifecycle.hpp). ownsDsp tracks DSP
+    // ownership for the power-down. A build whose IPC3 script is not available
+    // (DmicHardware::ipc3ScriptAvailable false) performs no DSP/HDA write and
+    // reports a pending state.
+    bool captureServiceEnabled {false};
+    // The read-only observer (matched board without the service argument) publishes
     // register state. The write guard runs with HdaAccess::Policy::ReadOnly, so it
     // cannot write anything.
-    bool msiObserver {false};
-    bool msiDspOwned {false};
-    bool msiPendingLogged {false};
-    bool msiStartPending() const;   // msiService && IPC3 script not yet available
-    bool startMsiService();
-    bool stopMsiService();
-    void finishMsiService();
-    void reportMsiPending();  // publish the "pending IPC3 script" state (no DSP write)
+    bool observerMode {false};
+    bool ownsDsp {false};
+    bool capturePendingLogged {false};
+    bool captureStartPending() const;   // captureServiceEnabled && IPC3 script not yet available
+    bool startCaptureService();
+    bool stopCaptureService();
+    void finishCaptureService();
+    void reportCapturePending();  // publish the "pending IPC3 script" state (no DSP write)
     bool loaderQuarantined {false};
     // On-demand service, parameterized by its IPC3 script (CaptureProfile.hpp).
     bool startService(const DmicServiceScript &s, bool dspOwned);
@@ -92,7 +93,7 @@ private:
     bool captureQuarantined {false};
 
     uint32_t numIn {0}, numOut {0}, numBidi {0};
-    uint16_t gcapRaw {0};            // GCAP as read by tryInit; the MSI descriptors derive from it
+    uint16_t gcapRaw {0};            // GCAP as read by tryInit; the fixed descriptors derive from it
     uint32_t ppOffset {0}, mlOffset {0}, spbOffset {0}, drsmOffset {0};
     uint32_t everRunning {0};        // bitmask: stream descriptors seen with RUN set
     uint32_t tagsSeen[32] {};        // last non-zero stream tag per descriptor
@@ -125,7 +126,7 @@ private:
     void publish();
     static void timerFired(OSObject *owner, IOTimerEventSource *sender);
 
-    // ---- DSP boot (on a client start of the MSI service) ----
+    // ---- DSP boot (on a client start of the capture service) ----
     bool keepRunning {false};         // the service keeps the DSP up after a successful boot
     uint32_t bootState {0};           // 0 idle, 1 done ok, 2 failed
     uint32_t bootAttempts {0};        // boots since load; the per-change FSR trace runs on the first
@@ -134,7 +135,7 @@ private:
     FailureIsolation::Gating gatingState {};   // DSP clock/power gating change and its saved bits (K11)
     DmaBuffer clBuf, bdlBuf;
 
-    // refused write is dropped, counted and logged; an MSI start then refuses.
+    // refused write is dropped, counted and logged; a capture start then refuses.
     void w32(uint32_t off, uint32_t v) { if (bar0WriteOk(off, 4, v)) *reinterpret_cast<volatile uint32_t *>(hda + off) = v; }
     void w16(uint32_t off, uint16_t v) { if (bar0WriteOk(off, 2, v)) *reinterpret_cast<volatile uint16_t *>(hda + off) = v; }
     void w8(uint32_t off, uint8_t v)   { if (bar0WriteOk(off, 1, v)) hda[off] = v; }
@@ -150,9 +151,9 @@ private:
     void guardReject(const char *space, uint32_t off, uint32_t value);
     uint32_t guardRejects {0};
     char guardLast[64] {};
-    // MSI fixed descriptor check (K5/K8): reads every SD CTL and PPCTL, no write.
-    HdaAccess::Selection msiSelect(bool loader);
-    void publishHdaObserver();       // read-only register state (H2-H5), MSI profile only
+    // Fixed descriptor check (K5/K8): reads every SD CTL and PPCTL, no write.
+    HdaAccess::Selection selectFixedDescriptor(bool loader);
+    void publishHdaObserver();       // read-only register state (H2-H5), matched hardware only
     bool pollHda(uint32_t off, uint32_t mask, uint32_t want, uint32_t timeoutUs, uint32_t *last = nullptr);
     bool pollDsp(uint32_t off, uint32_t mask, uint32_t want, uint32_t timeoutUs, uint32_t *last = nullptr);
 
@@ -179,7 +180,7 @@ private:
     bool controllerReachable();      // D0 and memory decoding: BAR accesses reach the controller
     FailureIsolation::Status failState {};
     char failReason[96] {};
-    bool failureLatched() const;     // quarantine, or an MSI guard rejection: failed until reboot
+    bool failureLatched() const;     // quarantine, or an access guard rejection: failed until reboot
     void noteStart(const Lifecycle::StartOutcome &o);
     void setNoSnoop(bool on);         // DEVC no-snoop: read and logged only, never written
     uint32_t capRetries {0};

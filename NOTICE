@@ -45,8 +45,8 @@ TGLDmic
       upstream TGLDmic or TGLDmic-Enhanced histories, and a line comparison
       against the upstream baseline, Linux and Sound Open Firmware found no
       copied code text.
-    - Exception: the IPC3 message words in kext/TGLDmic/MsiDmicProfile.hpp
-      were recorded from Linux on the MSI Modern 14 C12MO. They are identical
+    - Exception: the IPC3 message words in kext/TGLDmic/DmicHardwareProfile.hpp
+      (named MsiDmicProfile.hpp up to release 0.1.3) were recorded from Linux on the MSI Modern 14 C12MO. They are identical
       to the words in the upstream AcerDmicProfile.hpp, because both machines
       run the same firmware and topology. That data remains attributed to the
       upstream TGLDmic contributors under BSD-3-Clause.

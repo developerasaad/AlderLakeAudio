@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Asaad Khan.
 // All rights reserved.
 // Part of AlderLakeAudio. See LICENSE and NOTICE at the repository root.
-// Pure, hardware-free failure isolation for the TGLDmic MSI service.
+// Pure, hardware-free failure isolation for the TGLDmic capture service.
 //
 // What this header fixes in place, so that a failed DMIC bring-up leaves the
 // controller as AppleHDA had it:
 //   * the register sequences that claim and release the two DMIC descriptors
-//     (capture SD[ISS-1], loader SD[ISS+OSS-1] on MSI). A claim records what it
+//     (capture SD[ISS-1], loader SD[ISS+OSS-1]). A claim records what it
 //     changed (PROCEN bit, SPIBE bit, SPIB value, descriptor programming) and
 //     the release puts back exactly that, by read-modify-write of the own bit
 //     from a fresh read (Claim, claimLoader, claimCapture, releaseClaim);
@@ -246,7 +246,7 @@ template <class Ops> Unwound unwind(Ops &ops, const Held &h) {
 // (startWorstUs). After a failure the driver stays failed:
 //   * until the next explicit client start (kTGLDmicMethodStart from the HAL)
 //     for an ordinary failure, which is what the base already did;
-//   * until reboot when a DMA was quarantined or the MSI access guard refused a
+//   * until reboot when a DMA was quarantined or the register access guard refused a
 //     write, which is also what the base already did (the start gate refuses
 //     with NotReady, bootDsp and startService refuse on guardRejects);
 //   * until reboot when TGLDmic::start could not create the gate or timer of
@@ -278,7 +278,7 @@ constexpr Phase phaseOf(Lifecycle::StartResult r) {
          : r == Lifecycle::StartResult::BootFailed ? Phase::Boot
          : r == Lifecycle::StartResult::PipelineFailed ? Phase::Pipeline : Phase::None;
 }
-// `latchNow`: a quarantine or an MSI guard rejection exists after this start.
+// `latchNow`: a quarantine or an access guard rejection exists after this start.
 inline void recordStart(Status &s, const Lifecycle::StartOutcome &o, bool latchNow) {
     if (o.gate != Lifecycle::Gate::Proceed) {
         if (latchNow) { s.latched = s.failed = true; s.phase = Phase::Latched; ++s.refusedLatched; }

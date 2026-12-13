@@ -6,7 +6,7 @@
 // items K1-K13 are cited below).
 //
 // The kext uses this header three ways:
-//   * descriptor selection for the MSI profile: exactly one capture descriptor
+//   * descriptor selection for the DMIC hardware profile: exactly one capture descriptor
 //     SD[ISS-1] and one loader descriptor SD[ISS+OSS-1], computed from GCAP at
 //     run time, with no fallback (audit K5) and PPCTL.GPROCEN required (K8);
 //   * single-bit read-modify-write helpers for shared registers (K11);
@@ -132,14 +132,14 @@ constexpr Selection fixed(uint16_t gcap, uint32_t index, uint32_t tag, uint32_t 
 }
 }
 
-// MSI capture: SD[ISS-1] with tag ISS, or a refusal. `ctl` holds the SD CTL of
+// Capture: SD[ISS-1] with tag ISS, or a refusal. `ctl` holds the SD CTL of
 // every descriptor (global index order), `observed` the "seen running" mask.
 constexpr Selection selectCapture(uint16_t gcap, const uint32_t *ctl, uint32_t ctlCount,
                                   uint32_t ppctl, uint32_t observed) {
     return detail::fixed(gcap, captureIndex(gcap), captureTag(gcap), 0, decodeGcap(gcap).iss,
                          ctl, ctlCount, ppctl, observed);
 }
-// MSI DSP code loader: SD[ISS+OSS-1] with tag OSS, or a refusal.
+// DSP code loader: SD[ISS+OSS-1] with tag OSS, or a refusal.
 constexpr Selection selectLoader(uint16_t gcap, const uint32_t *ctl, uint32_t ctlCount,
                                  uint32_t ppctl, uint32_t observed) {
     return detail::fixed(gcap, loaderIndex(gcap), loaderTag(gcap), decodeGcap(gcap).iss, decodeGcap(gcap).oss,
@@ -161,8 +161,8 @@ constexpr bool changesOnly(uint32_t before, uint32_t after, uint32_t mask) {
 
 // ---- Write guard ------------------------------------------------------------
 enum class Policy : uint8_t {
-    Strict,     // MSI capture service: allowlist = the audit's DMIC-safe set
-    ReadOnly,   // MSI observer and an unmatched board: no write at all
+    Strict,     // capture service: allowlist = the audit's DMIC-safe set
+    ReadOnly,   // read-only observer and an unmatched board: no write at all
 };
 struct Layout {
     Policy policy;

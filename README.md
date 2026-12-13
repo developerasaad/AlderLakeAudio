@@ -44,7 +44,7 @@ Installation has two parts: two kernel extensions loaded by OpenCore, and one ma
    - `Kernel` > `Add`: load Lilu first, then `AppleALC.kext`, then `TGLDmic.kext`. Lilu is a separate download.
    - Remove any other AppleALC, AppleALCU or VoodooHDA kext, and any other audio layout injection.
    - `DeviceProperties` > `Add`: on the HD Audio controller (normally `PciRoot(0x0)/Pci(0x1F,0x3)`), set `layout-id` to `200` as the data value `C8000000`. The boot argument `alcid=200` is an equivalent alternative.
-   - `NVRAM` > `Add` > `7C436110-AB2A-4BBB-A880-FE41995C9F82` > `boot-args`: add `-tgldmicmsisvc`. The microphone driver stays inactive without it.
+   - `NVRAM` > `Add` > `7C436110-AB2A-4BBB-A880-FE41995C9F82` > `boot-args`: add `-tgldmicservice`. The microphone driver stays inactive without it. Configurations that already use the earlier name `-tgldmicmsisvc` keep working and need no change.
 
    Keep a working backup EFI before changing OpenCore, then restart.
 
@@ -79,7 +79,7 @@ sudo ./Uninstall.sh
 Then remove the OpenCore changes yourself. The uninstaller never edits EFI.
 
 1. Delete the `AppleALC.kext` and `TGLDmic.kext` files and their `Kernel` > `Add` entries.
-2. Remove the `layout-id` value `200` and the `-tgldmicmsisvc` boot argument.
+2. Remove the `layout-id` value `200` and the `-tgldmicservice` boot argument (or `-tgldmicmsisvc`, its earlier name).
 3. Restore your previous AppleALC kext and configuration, if you had one.
 4. Restart macOS.
 

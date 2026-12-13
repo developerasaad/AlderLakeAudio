@@ -18,7 +18,7 @@ private func dev(_ id: UInt32, _ uid: String, sources: [UInt32] = [], input: Boo
                hasInputStreams: input, hasOutputStreams: output)
 }
 
-/// Layout 200 (Option A) + MSI DMIC + a Bluetooth output and a USB mic, as
+/// Layout 200 + the TGLDmic DMIC + a Bluetooth output and a USB mic, as
 /// published live with nothing plugged ('ispk' only) ...
 private let layout200: [DeviceInfo] = [
     dev(40, MIC, input: true),

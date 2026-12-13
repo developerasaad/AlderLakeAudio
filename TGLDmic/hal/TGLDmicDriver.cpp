@@ -267,7 +267,7 @@ static uint64_t infoField(const uint64_t *info, uint32_t count, int index) {
     return info && count > (uint32_t)index ? info[index] : 0;
 }
 // The one log line for a service's terminal refusal: expected and actual interface version and
-// the registry entry ID. PendingIpc3 (an MSI kext built without its IPC3 script) is default level.
+// the registry entry ID. PendingIpc3 (a kext built without its IPC3 script) is default level.
 static void logTerminal(EnhancedAudio::Refusal r, const uint64_t *info, uint32_t count, uint64_t service) {
     using EnhancedAudio::Refusal;
     const uint64_t ver = infoField(info, count, kTGLDmicInfoVersion), profile = infoField(info, count, kTGLDmicInfoProfile),
@@ -396,12 +396,12 @@ static bool objectExists(AudioObjectID obj) {
 }
 
 // CoreAudio strings for EnhancedAudio::deviceUID / deviceModelUID (CFSTR needs literals).
-// Only reached while the device is published, which requires the MSI profile.
+// Only reached while the device is published, which requires the DMIC hardware profile.
 static CFStringRef cfDeviceUID(uint64_t) {
-    return CFSTR(kTGLDmicDeviceUIDMsi);
+    return CFSTR(kTGLDmicDeviceUID);
 }
 static CFStringRef cfDeviceModelUID(uint64_t) {
-    return CFSTR(kTGLDmicDeviceModelUIDMsi);
+    return CFSTR(kTGLDmicDeviceModelUID);
 }
 
 static void notifyDeviceListChanged() {

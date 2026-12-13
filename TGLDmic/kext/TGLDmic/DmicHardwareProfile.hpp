@@ -6,7 +6,7 @@
 // (c) 2026, Konstantinos (labrouss) and TGLDmic contributors); see NOTICE.
 // MSI Modern 14 C12MO (board MS-14J1): Intel Alder Lake-P cAVS 2.5 DSP, PDM DMIC.
 // The hardware gate that selects this profile is in EnhancedChecks.hpp
-// (msiBootCandidate / msiNhltEp0Match) and NhltCheck.hpp.
+// (matchesControllerIdentity / matchesDmicEndpoint) and NhltCheck.hpp.
 //
 // Verified identity: controller 8086:51C8, subsystem 1462:13FE
 // (configRead32(0x2C) == 0x13FE1462), NHLT EP0 PDM capture endpoint device
@@ -25,7 +25,7 @@
 #pragma once
 #include <stdint.h>
 #include "IpcReplay.hpp"   // IpcMsg, kPatch*, kPcmParam* word indices
-namespace MsiDmic {
+namespace DmicHardware {
 
 // --- PDM endpoint format (NHLT EP0) ------------------------------------------
 constexpr uint32_t channels = 2;        // EP0 format: 2 channels
@@ -69,22 +69,22 @@ constexpr uint32_t firmwareAbi = (3u << 24) | (22u << 12) | 1u;   // 0x03016001
 static_assert(firmwareAbi == 0x03016001, "SOF ABI 3:22:1");
 
 // --- NHLT EP0 match identity ------------------------------------------------
-// The gate (EnhancedChecks.hpp msiNhltEp0Match) requires the ACPI NHLT to carry
+// The gate (EnhancedChecks.hpp matchesDmicEndpoint) requires the ACPI NHLT to carry
 // a PDM capture endpoint with exactly this identity. Kept here so the profile is
-// the single place the MSI EP0 identity is written down for the driver.
+// the single place the DMIC endpoint (EP0) identity is written down for the driver.
 constexpr uint32_t nhltLinkType = 2;        // PDM / NHLT_LINK_DMIC
 constexpr uint16_t nhltVendorId = 0x8086;   // Intel
-constexpr uint16_t nhltDeviceId = 0xAE20;   // MSI EP0 PDM device id
+constexpr uint16_t nhltDeviceId = 0xAE20;   // EP0 PDM device id of the MS-14J1 NHLT
 constexpr uint32_t nhltSubsystemId = 0x13FE1462; // EP0 ssid
 constexpr uint8_t  nhltDirection = 1;       // capture
 // SHA-256 of the MSI NHLT captured on Linux (/sys/firmware/acpi/tables/NHLT,
-// 3918 bytes; tests/fixtures/msi-nhlt.bin). Reported in the registry (NhltSha256MatchesLinuxCapture), NOT a gate
+// 3918 bytes; tests/fixtures/supported-hardware-nhlt.bin). Reported in the registry (NhltSha256MatchesLinuxCapture), NOT a gate
 // factor: a firmware update may change the table bytes.
 constexpr uint32_t nhltLinuxBytes = 3918;
 constexpr const char *nhltLinuxSha256 =
     "5add6f668a6ffe49647b6db3d8706133e50f52c4be98a69fdf958854fa0fbaac";
 
-// --- Packed PCI identity (matches EnhancedChecks.hpp msiBootCandidate) -------
+// --- Packed PCI identity (matches EnhancedChecks.hpp matchesControllerIdentity) -------
 // configRead32(0x00) == 0x51c88086 (device 0x51C8 << 16 | vendor 0x8086);
 // configRead32(0x2C) == 0x13FE1462 (subsys device 0x13FE << 16 | subsys vendor 0x1462).
 constexpr uint32_t pciVendorDevice = 0x51c88086;
@@ -93,7 +93,7 @@ constexpr uint32_t pciSubsystem = 0x13FE1462;
 // --- DMIC DAI parameters ----------------------------------------------------
 // From the sof-hda-generic-2ch.tplg DMIC DAI vendor tokens and the NHLT EP0 PDM
 // blob. The trace's
-// DAI_CONFIG (msg2 below) carries exactly the IPC3 values: tests/host_msi_script.cpp
+// DAI_CONFIG (msg2 below) carries exactly the IPC3 values: tests/host_capture_script.cpp
 // checks each one against the words of msg2.
 namespace Dai {
 // IPC3 path (topology DMIC DAI tokens, = trace DAI_CONFIG):
@@ -119,7 +119,7 @@ constexpr uint32_t firBLengthTaps    = 233;      // FIR_B active length
 }
 
 // --- Board-specific PDM DAI image (authoritative, referenced not copied) ----
-// The 3048-byte MSI PDM format-config blob is the board's DMIC hardware image
+// The 3048-byte MS-14J1 PDM format-config blob is the board's DMIC hardware image
 // (PDM control registers + FIR coefficient RAM). It is NOT hand-copied into the
 // kext; it is pinned by the SHA-256 of the blob extracted from the NHLT during
 // the hardware analysis (the extracted file is not part of this repository).
@@ -235,8 +235,8 @@ static const IpcMsg teardown[] = {
     { 0x30020000, 3, kPatchNone, msg29, "COMP_FREE" },
     { 0x30110000, 3, kPatchNone, msg30, "PIPE_FREE" },
 };
-// The script is present: the MSI service may power and program the DSP.
-// Lifecycle::msiStartAllowed / Capture.cpp kMsiScript key off this flag.
+// The script is present: the capture service may power and program the DSP.
+// Lifecycle::captureStartAllowed / Capture.cpp kCaptureScript key off this flag.
 constexpr bool ipc3ScriptAvailable = true;
 
 // --- What the script sets (for the HAL DSP-gain mapping, a later step) -------

@@ -29,9 +29,9 @@ bool TGLDmicUserClient::initWithTask(task_t owningTask, void *securityToken, UIn
 
 bool TGLDmicUserClient::start(IOService *provider) {
     owner = OSDynamicCast(TGLDmic, provider);
-    // Clients are restricted to the opted-in MSI on-demand service and to
+    // Clients are restricted to the opted-in on-demand capture service and to
     // coreaudiod (or root).
-    if (!owner || !owner->msiService || !trustedAudioClient || !super::start(provider)) { owner=nullptr; return false; }
+    if (!owner || !owner->captureServiceEnabled || !trustedAudioClient || !super::start(provider)) { owner=nullptr; return false; }
     owner->retain();
     owner->clientOpened();
     counted = true;

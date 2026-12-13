@@ -3,7 +3,7 @@
 // Modifications: Copyright (c) 2026 Asaad Khan. All rights reserved.
 // See LICENSE and NOTICE at the repository root.
 // Boot the Alder Lake cAVS 2.5 audio DSP with the pinned Intel production-signed SOF firmware
-// next to AppleHDA, on a client start of the MSI capture service.
+// next to AppleHDA, on a client start of the capture service.
 // Sequence mirrors Linux sound/soc/sof/intel/hda-loader.c (cl_dsp_init + hda_cl_copy_fw),
 // with two deliberate differences:
 //   * no stream / IPC interrupts are enabled (the MSI belongs to AppleHDA) - everything is polled;
@@ -11,7 +11,7 @@
 #include "TGLDmic.hpp"
 #include "Regs.hpp"
 #include "EnhancedChecks.hpp"
-#include "MsiDmicProfile.hpp"
+#include "DmicHardwareProfile.hpp"
 #include "Sha256.hpp"
 #include "Lifecycle.hpp"
 #include "InterfaceInfo.hpp"
@@ -107,7 +107,7 @@ void TGLDmic::gating(bool enable) {
 // DEVC is the no-snoop policy of the whole controller, including AppleHDA's playback DMA, so it
 // is never written here. bootDsp refuses before any write if the HDA driver left the bit clear.
 void TGLDmic::setNoSnoop(bool on) {
-    if (on) LOG("boot: DEVC 0x%04x read only on the MSI profile", pci->configRead16(PCI_DEVC));
+    if (on) LOG("boot: DEVC 0x%04x read only on the DMIC hardware profile", pci->configRead16(PCI_DEVC));
 }
 
 bool TGLDmic::streamStopReset(uint32_t sd) {
@@ -216,7 +216,7 @@ void TGLDmic::corePowerDown() {
 // with the embedded Sha256 routine over the in-kernel image bytes.
 //   * mismatch -> logs expected-vs-actual (hash and, if wrong, size), sets the
 //                 failure state via fail(), and returns false so the caller
-// The pinned hash/size come from the matched profile (e.g. MsiDmic::firmwareSha256),
+// The pinned hash/size come from the matched profile (DmicHardware::firmwareSha256),
 // never a global constant, so each profile gates on its own firmware identity.
 bool TGLDmic::verifyFirmwareIntegrity(const unsigned char *fw, size_t size,
                                       size_t pinnedSize, const char *pinnedSha256,
@@ -280,16 +280,16 @@ struct TGLDmic::BootOps {
 };
 
 bool TGLDmic::bootDsp() {
-    // Only the opted-in MSI capture service on the matched board may boot the
+    // Only the opted-in capture service on the matched board may boot the
     // DSP. The boot is on-demand only: it is reached from a client start, and
     // refused while the IPC3 script is pending, before any DSP/HDA/firmware access.
     if (loaderQuarantined) { fail("loader or DSP quarantined by an earlier failure; reboot required", 0); return false; }
-    if (!msiService || !msiCandidate) {
+    if (!captureServiceEnabled || !hardwareMatched) {
         fail("unsupported firmware platform", 0);
         return false;
     }
-    if (msiService && !Lifecycle::msiStartAllowed(MsiDmic::ipc3ScriptAvailable)) {
-        fail("MSI IPC3 script pending", 0);
+    if (captureServiceEnabled && !Lifecycle::captureStartAllowed(DmicHardware::ipc3ScriptAvailable)) {
+        fail("IPC3 capture script pending", 0);
         return false;
     }
     lastBootFailed = bootState == 2;   // a failed boot stays at 2 until the next attempt
@@ -299,28 +299,28 @@ bool TGLDmic::bootDsp() {
     if (!ready || !memoryDecoded() || !inD0()) { fail("controller not ready", 0); return false; }
     if (!ppOffset || !numOut || numIn + numOut > 30) { fail("invalid PP or stream count", numOut); return false; }
     {
-        if (guardRejects) { fail("MSI: access guard refused a write earlier", guardRejects); return false; }
+        if (guardRejects) { fail("access guard refused a write earlier", guardRejects); return false; }
         // K12: the DSP ROM needs DEVC.NSNPEN = 1. DEVC is controller-wide and
-        // the HDA driver's, so the MSI profile never sets it; it refuses instead.
+        // the HDA driver's, so the DMIC hardware profile never sets it; it refuses instead.
         const uint16_t devc = pci->configRead16(PCI_DEVC);
         setProperty("PciDEVC", devc, 16);
         setProperty("PciDevcNoSnoop", (devc & PCI_DEVC_NSNPEN) != 0);
         if (devc == 0xFFFF || !(devc & PCI_DEVC_NSNPEN)) {
-            fail("MSI: DEVC no-snoop (NSNPEN) clear; DEVC not written", devc); return false;
+            fail("DEVC no-snoop (NSNPEN) clear; DEVC not written", devc); return false;
         }
         // K5/K8: only SD[ISS+OSS-1], idle, with PPCTL.GPROCEN = 1. No fallback.
-        const HdaAccess::Selection sel = msiSelect(true);
+        const HdaAccess::Selection sel = selectFixedDescriptor(true);
         if (!sel.ok()) {
             char what[80];
-            snprintf(what, sizeof(what), "MSI loader SD[ISS+OSS-1] refused: %s", HdaAccess::refusalText(sel.why));
+            snprintf(what, sizeof(what), "loader SD[ISS+OSS-1] refused: %s", HdaAccess::refusalText(sel.why));
             fail(what, HdaAccess::loaderIndex(gcapRaw)); return false;
         }
         // The DSP is booted only for capture: do not power it if the capture
         // descriptor SD[ISS-1] is not available either (startService re-checks).
-        const HdaAccess::Selection cap = msiSelect(false);
+        const HdaAccess::Selection cap = selectFixedDescriptor(false);
         if (!cap.ok()) {
             char what[80];
-            snprintf(what, sizeof(what), "MSI capture SD[ISS-1] refused: %s", HdaAccess::refusalText(cap.why));
+            snprintf(what, sizeof(what), "capture SD[ISS-1] refused: %s", HdaAccess::refusalText(cap.why));
             fail(what, HdaAccess::captureIndex(gcapRaw)); return false;
         }
     }
@@ -350,21 +350,21 @@ bool TGLDmic::bootDsp() {
     LOG("boot: %s, %u bytes total, payload %zu bytes after %zu-byte ext manifest", fwName, fwTotalSize, fwBytes, skip);
 
     // Before any DSP/HDA write, verify the whole firmware image SHA-256 equals
-    // the hash pinned for the MSI profile (MsiDmic::firmwareSha256 /
+    // the hash pinned for the DMIC hardware profile (DmicHardware::firmwareSha256 /
     // firmwareBytes). On mismatch bootDsp refuses here: nothing has been
     // written to the DSP/HDA and no DMA buffer has been allocated yet.
-    if (!verifyFirmwareIntegrity(fwData, fwTotalSize, MsiDmic::firmwareBytes,
-                                 MsiDmic::firmwareSha256, "MSI")) {
+    if (!verifyFirmwareIntegrity(fwData, fwTotalSize, DmicHardware::firmwareBytes,
+                                 DmicHardware::firmwareSha256, "DMIC")) {
         return false;
     }
 
-    // Loader descriptor: the fixed SD[ISS+OSS-1] (msiSelect), never another one.
+    // Loader descriptor: the fixed SD[ISS+OSS-1] (selectFixedDescriptor), never another one.
     // There is no ownership API for shared HDA: a descriptor with a tag, RUN,
     // reset, PROCEN or an earlier RUN is refused.
     uint32_t outIdx = numOut - 1, idx = numIn + outIdx, tag = outIdx + 1;
     {
         bool found = false;
-        const HdaAccess::Selection sel = msiSelect(true);
+        const HdaAccess::Selection sel = selectFixedDescriptor(true);
         if (sel.ok()) { idx = sel.index; tag = sel.tag; found = true; }
         if (!found || !spbOffset || spbOffset + SPB_SPIB_BASE + SPB_SPIB_STRIDE * idx + 8 > bar0->getLength()) {
             fail("no idle loader or SPIB", idx); return false;
@@ -406,7 +406,7 @@ bool TGLDmic::bootDsp() {
     }
 
     if (!memoryDecoded() || !inD0() || !Enhanced::idleStream(r32(sdOffset(idx)), r32(ppOffset + HDA::PP_PPCTL), everRunning, idx) ||
-        msiSelect(true).index != idx) {
+        selectFixedDescriptor(true).index != idx) {
         clBuf.release(); bdlBuf.release(); fail("loader no longer idle", idx); return false;
     }
     // DMA needs PCI bus mastering. PCI Command belongs to IOPCIFamily/AppleHDA and
@@ -492,11 +492,11 @@ bool TGLDmic::bootDsp() {
         // sof_ipc_fw_ready.version.abi_version at byte 64 (Linux include/sound/sof/info.h).
         setProperty("FirmwareABI", abi, 32);
         // FW_READY ABI 3:22:1, confirmed by the MSI trace.
-        if (abi != MsiDmic::firmwareAbi) { fail("FW_READY ABI mismatch", abi); break; }
+        if (abi != DmicHardware::firmwareAbi) { fail("FW_READY ABI mismatch", abi); break; }
         if (msg != DSP::FW_READY || hdr0 < 68 || hdr0 > 4096 || hdr1 != DSP::FW_READY) { fail("unexpected first DSP message", msg); break; }
         // A write the guard refused during the boot means the sequence did not
         // run as written. Refuse; the latch holds until reboot.
-        if (guardRejects != rejectsAtEntry) { fail("MSI: access guard refused a write during the boot", guardRejects); break; }
+        if (guardRejects != rejectsAtEntry) { fail("access guard refused a write during the boot", guardRejects); break; }
         ok = true;
     } while (false);
 

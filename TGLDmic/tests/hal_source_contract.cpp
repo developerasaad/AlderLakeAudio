@@ -82,7 +82,7 @@ static void coreaudiodRestart() {   // upstream start-up values, then Initialize
     restoreControls();
 }
 static void checkTask92() {
-    assert(published());   // MSI device published by main()
+    assert(published());   // TGLDmic device published by main()
     gStore = CFDictionaryCreateMutable(nullptr, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     gHost = &kTestHost;
     UInt32 used = 0, v = 0;
@@ -179,7 +179,7 @@ static void checkTask93() {
     using EnhancedAudio::Refusal;
     assert(published() && deviceCount() == 1);
     uint64_t info[kTGLDmicInfoCount];
-    reply(kTGLDmicProfileMsi, kTGLDmicCapCaptureReady | kTGLDmicCapFirmwareOk, 2, kTGLDmicStateService, info);
+    reply(kTGLDmicProfileDmicHardware, kTGLDmicCapCaptureReady | kTGLDmicCapFirmwareOk, 2, kTGLDmicStateService, info);
     info[kTGLDmicInfoVersion] = kTGLDmicInterfaceVersion + 1;        // a newer kext
     const uint64_t oldSvc = 0x930001, newSvc = 0x930002, bareSvc = 0x930003;
     assert(applyPublication(Publish::Yes, info, kTGLDmicInfoCount, oldSvc) == Publish::InfoInvalid);
@@ -216,21 +216,21 @@ int main() {
     assert(StartIO(gDriverRef,kObjectID_Device,0)==kAudioHardwareBadObjectError);
     assert(applyPublication(Publish::NoService, nullptr, 0) == Publish::NoService && deviceCount() == 0);
     // A profile without an IPC3 script reports pending: no device.
-    reply(kTGLDmicProfileMsi, kTGLDmicCapPendingIpc3, 2, kTGLDmicStateService | kTGLDmicStatePending, info);
+    reply(kTGLDmicProfileDmicHardware, kTGLDmicCapPendingIpc3, 2, kTGLDmicStateService | kTGLDmicStatePending, info);
     assert(applyPublication(Publish::Yes, info, kTGLDmicInfoCount) == Publish::PendingIpc3 && deviceCount() == 0);
-    // The shipped MSI service before its firmware check: not capture-ready, no device.
-    static_assert(MsiDmic::ipc3ScriptAvailable, "shipped MSI profile carries the IPC3 script");
-    const InterfaceInfo::Inputs msiUnchecked {true, MsiDmic::ipc3ScriptAvailable, InterfaceInfo::kFwUnchecked};
-    const InterfaceInfo::Inputs msiShipped   {true, MsiDmic::ipc3ScriptAvailable, InterfaceInfo::kFwVerified};
-    reply(kTGLDmicProfileMsi, InterfaceInfo::capabilityBits(msiUnchecked), 2, kTGLDmicStateService, info);
+    // The shipped capture service before its firmware check: not capture-ready, no device.
+    static_assert(DmicHardware::ipc3ScriptAvailable, "shipped DMIC hardware profile carries the IPC3 script");
+    const InterfaceInfo::Inputs serviceUnchecked {true, DmicHardware::ipc3ScriptAvailable, InterfaceInfo::kFwUnchecked};
+    const InterfaceInfo::Inputs serviceVerified  {true, DmicHardware::ipc3ScriptAvailable, InterfaceInfo::kFwVerified};
+    reply(kTGLDmicProfileDmicHardware, InterfaceInfo::capabilityBits(serviceUnchecked), 2, kTGLDmicStateService, info);
     assert(applyPublication(Publish::Yes, info, kTGLDmicInfoCount) == Publish::NotCaptureReady && deviceCount() == 0);
-    reply(kTGLDmicProfileMsi, kTGLDmicCapCaptureReady | kTGLDmicCapFirmwareFail, 2, kTGLDmicStateService, info);
+    reply(kTGLDmicProfileDmicHardware, kTGLDmicCapCaptureReady | kTGLDmicCapFirmwareFail, 2, kTGLDmicStateService, info);
     assert(applyPublication(Publish::Yes, info, kTGLDmicInfoCount) == Publish::FirmwareFailed && deviceCount() == 0);
-    reply(kTGLDmicProfileMsi, 0, 2, kTGLDmicStateService, info);
+    reply(kTGLDmicProfileDmicHardware, 0, 2, kTGLDmicStateService, info);
     assert(applyPublication(Publish::Yes, info, kTGLDmicInfoCount) == Publish::NotCaptureReady && deviceCount() == 0);
-    // --- CF UID strings match the pure derivation for the MSI profile --------------
+    // --- CF UID strings match the pure derivation for the DMIC hardware profile --------------
     {
-        const uint64_t p = kTGLDmicProfileMsi;
+        const uint64_t p = kTGLDmicProfileDmicHardware;
         CFStringRef want = CFStringCreateWithCString(nullptr, EnhancedAudio::deviceUID(p), kCFStringEncodingUTF8);
         CFStringRef wantModel = CFStringCreateWithCString(nullptr, EnhancedAudio::deviceModelUID(p), kCFStringEncodingUTF8);
         assert(CFEqual(cfDeviceUID(p), want) && CFEqual(cfDeviceModelUID(p), wantModel));
@@ -242,11 +242,11 @@ int main() {
         assert(applyPublication(Publish::Yes, info, kTGLDmicInfoCount) == Publish::NoProfile && deviceCount() == 0);
     }
     // --- A 4ch reply (the upstream ring format): rejected, no device --------------
-    reply(kTGLDmicProfileMsi, kTGLDmicCapCaptureReady | kTGLDmicCapFirmwareOk, 4, kTGLDmicStateService, info);
+    reply(kTGLDmicProfileDmicHardware, kTGLDmicCapCaptureReady | kTGLDmicCapFirmwareOk, 4, kTGLDmicStateService, info);
     assert(applyPublication(Publish::Yes, info, kTGLDmicInfoCount) == Publish::InfoInvalid && deviceCount() == 0);
-    // --- MSI capture-ready (shipped kext: script built in, firmware matched): one input device ---
-    assert(InterfaceInfo::capabilityBits(msiShipped) == (kTGLDmicCapCaptureReady | kTGLDmicCapFirmwareOk));
-    reply(kTGLDmicProfileMsi, InterfaceInfo::capabilityBits(msiShipped), 2, kTGLDmicStateService, info);
+    // --- Capture-ready (shipped kext: script built in, firmware matched): one input device ---
+    assert(InterfaceInfo::capabilityBits(serviceVerified) == (kTGLDmicCapCaptureReady | kTGLDmicCapFirmwareOk));
+    reply(kTGLDmicProfileDmicHardware, InterfaceInfo::capabilityBits(serviceVerified), 2, kTGLDmicStateService, info);
     assert(applyPublication(Publish::Yes, info, kTGLDmicInfoCount) == Publish::Yes && deviceCount() == 1);
     assert(CFEqual(uidOfDevice(), CFSTR("TGLDmic_InternalMic_P3_UID")));
     // Same reply again (a later service match, a coreaudiod restart): same device, same UID.

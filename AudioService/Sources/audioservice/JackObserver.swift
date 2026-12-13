@@ -18,8 +18,8 @@ final class JackObserver {
     private let debouncer = Debouncer()   // Coalesces repeated physical-state events.
 
     /// Called once when the agent reaches a fatal, reported failure state
-    /// (verb client unavailable by its deadline, identity unreadable, MSI
-    /// gate mismatch).
+    /// (verb client unavailable by its deadline, identity unreadable,
+    /// unsupported hardware configuration).
     var onFatal: ((String) -> Void)?
     /// Direct in-process handoff to the routing controller.
     var onJackState: ((JackState) -> Void)?
@@ -109,21 +109,21 @@ final class JackObserver {
     // MARK: - Activation after the verb client is open
 
     private func activate() {
-        // the exact MSI identity is read.
+        // the exact supported hardware identity is read.
         guard let id = Identity.read(fromProvider: verbs.providerService) else {
             fatal("identityUnreadable", "could not read hardware identity; refusing to run (no verb sent)")
             return
         }
         say(.event, "hardware identity: \(id.description)")
-        guard isMSIFull(id.pci,
-                        codecVendorDevice: id.codecVendorDevice,
-                        codecSubsystem: id.codecSubsystem,
-                        layoutId: id.layoutId) else {
-            fatal("msiGateMismatch",
-                  "hardware is not the gated MSI Modern 14 C12MO identity; refusing to run (no verb sent)")
+        guard matchesSupportedHardware(id.pci,
+                                       codecVendorDevice: id.codecVendorDevice,
+                                       codecSubsystem: id.codecSubsystem,
+                                       layoutId: id.layoutId) else {
+            fatal("hardwareIdentityMismatch",
+                  "unsupported hardware configuration (not the MSI Modern 14 C12MO identity); refusing to run (no verb sent)")
             return
         }
-        say(.event, "MSI gate PASSED; agent active")
+        say(.event, "hardware identity verified; agent active")
 
         // Triggers (no polling). Registered before the boot trigger, so an
         // insertion between the two cannot be missed.

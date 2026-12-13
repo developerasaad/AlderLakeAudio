@@ -76,7 +76,7 @@ kern_return_t callScalar(mach_port_t c, uint32_t selector, const uint64_t *, uin
             assert(*outCnt >= kTGLDmicInfoCount);
             out[kTGLDmicInfoVersion] = kTGLDmicInterfaceVersion; out[kTGLDmicInfoState] = kTGLDmicStateService;
             out[kTGLDmicInfoRate] = 48000; out[kTGLDmicInfoChannels] = 2; out[kTGLDmicInfoRingBytes] = 65536;
-            out[kTGLDmicInfoFrameBytes] = 8; out[kTGLDmicInfoProfile] = kTGLDmicProfileMsi;
+            out[kTGLDmicInfoFrameBytes] = 8; out[kTGLDmicInfoProfile] = kTGLDmicProfileDmicHardware;
             out[kTGLDmicInfoCaps] = kTGLDmicCapCaptureReady | kTGLDmicCapFirmwareOk;
             *outCnt = kTGLDmicInfoCount;
             return KERN_SUCCESS;
@@ -157,11 +157,11 @@ int main() {
     using EnhancedAudio::Publish;
     mach_timebase_info_data_t tb; mach_timebase_info(&tb);
     gTicksPerFrame = (1e9 * (Float64)tb.denom / (Float64)tb.numer) / kSampleRate;
-    // Publish the device from a capture-ready MSI reply (as probeService would).
+    // Publish the device from a capture-ready reply (as probeService would).
     uint64_t info[kTGLDmicInfoCount] = {};
     info[kTGLDmicInfoVersion] = kTGLDmicInterfaceVersion; info[kTGLDmicInfoState] = kTGLDmicStateService;
     info[kTGLDmicInfoRate] = 48000; info[kTGLDmicInfoChannels] = 2; info[kTGLDmicInfoRingBytes] = 65536;
-    info[kTGLDmicInfoFrameBytes] = 8; info[kTGLDmicInfoProfile] = kTGLDmicProfileMsi;
+    info[kTGLDmicInfoFrameBytes] = 8; info[kTGLDmicInfoProfile] = kTGLDmicProfileDmicHardware;
     info[kTGLDmicInfoCaps] = kTGLDmicCapCaptureReady | kTGLDmicCapFirmwareOk;
     assert(applyPublication(Publish::Yes, info, kTGLDmicInfoCount, fake::kEntryId) == Publish::Yes);
     assertReleased();

@@ -60,10 +60,10 @@ inline Header validateHeader(const uint8_t *d, uint32_t bufLen, uint32_t *tableL
 // Linux include/sound/intel-nhlt.h: 36-byte ACPI header, endpoint_count at offset 36, endpoints
 // from offset 37 (struct nhlt_endpoint "<IBBHHHIBBB", 19 bytes; caps u32 size
 // + blob; formats_count u8; per format a 40-byte wav_fmt_ext + u32 config size
-// + blob). True iff a PDM capture endpoint matches the MSI EP0 identity
-// (Enhanced::msiNhltEp0Match). Every field is checked against the table end
+// + blob). True iff a PDM capture endpoint matches the DMIC EP0 identity
+// (Enhanced::matchesDmicEndpoint). Every field is checked against the table end
 // and the endpoint end before it is read.
-inline bool hasMsiEp0(const uint8_t *d, uint32_t n) {
+inline bool hasDmicEndpoint(const uint8_t *d, uint32_t n) {
     if (!d || n < kMinTableBytes) return false;
     if (le32(d + 4) != n) return false;                  // acpi_table_header.length
     const uint8_t count = d[kAcpiHeaderBytes];
@@ -93,7 +93,7 @@ inline bool hasMsiEp0(const uint8_t *d, uint32_t n) {
             const uint32_t cfgSize = le32(d + cfgAt);
             const uint64_t next = (uint64_t)cfgAt + 4u + cfgSize;
             if (next > epEnd) return false;
-            if (Enhanced::msiNhltEp0Match(linkType, vendorId, deviceId, direction, channels, sps))
+            if (Enhanced::matchesDmicEndpoint(linkType, vendorId, deviceId, direction, channels, sps))
                 return true;
             p = (uint32_t)next;
         }
@@ -129,7 +129,7 @@ inline Selected select(const uint8_t *acpi, uint32_t acpiLen, const uint8_t *reg
 
 struct Result {
     Header header;
-    bool ep0Match;          // the gate factor: header Ok and MSI EP0 present
+    bool ep0Match;          // the gate factor: header Ok and DMIC EP0 present
     uint32_t declaredLen;   // header length field (0 if fewer than 8 bytes)
     uint32_t tableLen;      // validated table span (0 unless header Ok)
     uint8_t checksum;       // header checksum byte (0 if fewer than 10 bytes)
@@ -140,7 +140,7 @@ inline Result evaluate(const uint8_t *d, uint32_t bufLen) {
     if (d && bufLen >= 8u) r.declaredLen = le32(d + 4);
     if (d && bufLen >= 10u) r.checksum = d[9];
     r.header = validateHeader(d, bufLen, &r.tableLen);
-    if (r.header == Header::Ok) r.ep0Match = hasMsiEp0(d, r.tableLen);
+    if (r.header == Header::Ok) r.ep0Match = hasDmicEndpoint(d, r.tableLen);
     return r;
 }
 

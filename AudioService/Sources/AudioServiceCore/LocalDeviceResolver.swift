@@ -3,7 +3,7 @@
 
 import Foundation
 public enum LocalIdentity {
-    /// MSI profile DMIC_HAL device UID (TGLDmic/hal/EnhancedAudio.hpp).
+    /// TGLDmic device UID of the DMIC hardware profile, id 3 (TGLDmic/hal/EnhancedAudio.hpp).
     public static let dmicUID = "TGLDmic_InternalMic_P3_UID"
     /// Upstream / Acer TGLDmic UID. Local if it ever appears, never a target.
     public static let upstreamDmicUID = "TGLDmic_InternalMic_UID"
@@ -11,8 +11,8 @@ public enum LocalIdentity {
     public static let hdaInputPrefix = "AppleHDAEngineInput:1F,3,0,1,"
     public static let hdaOutputPrefix = CombinedOutputIdentity.uidPrefix
     /// Placeholders for unresolved roles. CoreAudio UIDs never take this form.
-    public static let unresolvedOutput = "<msi-routing:unresolved-output>"
-    public static let unresolvedHeadsetMic = "<msi-routing:unresolved-headset-mic>"
+    public static let unresolvedOutput = "<routing:unresolved-output>"
+    public static let unresolvedHeadsetMic = "<routing:unresolved-headset-mic>"
 }
 
 /// What the coordinator reads about one CoreAudio device.

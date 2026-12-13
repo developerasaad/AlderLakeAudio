@@ -4,7 +4,7 @@
 //
 // A fake register model of the shared HDA controller (BAR0, PCI config, ADSPCS)
 // stands in for the hardware, with GCAP 0x9701 (capture SD6 tag 7, loader SD15
-// tag 9) and AppleHDA's state as the baseline. A model of the MSI service
+// tag 9) and AppleHDA's state as the baseline. A model of the capture service
 // bring-up (bootDsp, startService, stopService, finishService, in the kext's
 // step order) runs the kext's real pure code on it:
 //   * FailureIsolation.hpp: descriptor claim/release, stopReset, gating
@@ -28,7 +28,7 @@
 #include "SleepWake.hpp"
 #include "HdaAccess.hpp"
 #include "TGLDmicShared.h"
-#include "MsiDmicProfile.hpp"
+#include "DmicHardwareProfile.hpp"
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
@@ -53,7 +53,7 @@ constexpr uint32_t kSpib6 = kSpb + 0x08 + 0x08 * kCap, kSpib15 = kSpb + 0x08 + 0
 constexpr uint32_t kEm2 = 0x1030;
 constexpr uint32_t kSd6 = 0x80 + 0x20 * kCap, kSd15 = 0x80 + 0x20 * kLdr;
 constexpr uint32_t kFwBytes = 525056 - 768;
-// MSI IPC3 script sizes (setup 20, start 1, stop 2, teardown 8; MsiDmicProfile.hpp).
+// IPC3 capture script sizes (setup 20, start 1, stop 2, teardown 8; DmicHardwareProfile.hpp).
 constexpr uint32_t kSetupMsgs = 20, kStartMsgs = 1, kStopMsgs = 2, kTeardownMsgs = 8;
 constexpr uint32_t CPA0 = 1u << 24, SPA0 = 1u << 16, CSTALL0 = 1u << 8, CRST0 = 1u;
 static_assert(HdaAccess::captureIndex(kGcap) == kCap && HdaAccess::loaderIndex(kGcap) == kLdr &&
@@ -145,7 +145,7 @@ void baseline(Hw &h) {
 enum class Fault : uint8_t {
     None,
     PowerGrant,        // IOKit never grants power state 1 within 3 s
-    GuardEarlier,      // an earlier MSI guard rejection (latched)
+    GuardEarlier,      // an earlier access guard rejection (latched)
     Devc,              // DEVC.NSNPEN clear: refused, DEVC never written
     Gprocen,           // PPCTL.GPROCEN = 0: refused
     LoaderBusy,        // SD15 carries a tag (AppleHDA): refused, no fallback
@@ -206,7 +206,7 @@ Expect expectFor(Fault f) {
     }
 }
 
-// ---- Model of the MSI service (TGLDmic, strict policy) -------------------------
+// ---- Model of the capture service (TGLDmic, strict policy) -------------------------
 struct Dmic {
     Hw &hw;
     Hw *expected {nullptr};          // AppleHDA's view: concurrent AppleHDA writes go to both
@@ -384,20 +384,20 @@ struct Dmic {
         void releasePower() { d.pmWanted = false; }
     };
 
-    // ---- bootDsp (MSI path, DspBoot.cpp order) ----
+    // ---- bootDsp (capture path, DspBoot.cpp order) ----
     bool bootDsp() {
         ++bootsThisStart;
         if (loaderQuarantined) { fail("quarantined earlier"); return false; }
         bootState = 0;
         if (at(Fault::GuardEarlier)) guardRejects = 1;
-        if (guardRejects) { fail("MSI: access guard refused a write earlier"); return false; }
+        if (guardRejects) { fail("access guard refused a write earlier"); return false; }
         if (at(Fault::Devc)) side(1, 0x78, hw.cfg[0x78 / 4] & ~(1u << 11));
-        if (!(hw.cfg[0x78 / 4] & (1u << 11))) { fail("MSI: DEVC no-snoop clear; DEVC not written"); return false; }
+        if (!(hw.cfg[0x78 / 4] & (1u << 11))) { fail("DEVC no-snoop clear; DEVC not written"); return false; }
         if (at(Fault::Gprocen)) side(0, kPpctl, hw.raw32(kPpctl) & ~HDA::PPCTL_GPROCEN);
         if (at(Fault::LoaderBusy)) side(0, kSd15, hw.raw32(kSd15) | 3u << 20);
         if (at(Fault::CaptureBusyAtBoot)) side(0, kSd6, hw.raw32(kSd6) | 5u << 20);
-        if (!select(true).ok()) { fail("MSI loader SD[ISS+OSS-1] refused"); return false; }
-        if (!select(false).ok()) { fail("MSI capture SD[ISS-1] refused"); return false; }
+        if (!select(true).ok()) { fail("loader SD[ISS+OSS-1] refused"); return false; }
+        if (!select(false).ok()) { fail("capture SD[ISS-1] refused"); return false; }
         const uint32_t rejectsAtEntry = guardRejects;
         if (at(Fault::AdspcsOwned)) side(2, 0, hw.adspcs | SPA0 | CPA0);
         if (d32() & (0x0F000000u | 0x000F0000u)) { fail("DSP already owned or powered"); return false; }
@@ -423,7 +423,7 @@ struct Dmic {
             if (at(Fault::RomAck)) { elapsedUs += FailureIsolation::kRomIpcAckUs; fail("ROM IPC ack (HIPCIDA)"); break; }
             if (at(Fault::RomInit)) { elapsedUs += FailureIsolation::kRomInitUs; fail("ROM init done"); break; }
             if (at(Fault::LoaderRunStuck)) hw.runStuck |= 1u << kLdr;
-            w32(kSd15, r32(kSd15) | HDA::SD_CTL_RUN);            // MSI: RUN only, no interrupt enables (K4)
+            w32(kSd15, r32(kSd15) | HDA::SD_CTL_RUN);            // capture: RUN only, no interrupt enables (K4)
             appleHda();
             if (at(Fault::FwEntered) || at(Fault::BootDspStuck)) {
                 elapsedUs += FailureIsolation::kFwLoadTraceUs + FailureIsolation::kFwEnteredUs;
@@ -434,7 +434,7 @@ struct Dmic {
             if (at(Fault::FwReady)) { elapsedUs += FailureIsolation::kFwReadyUs; fail("FW_READY (HIPCTDR)"); break; }
             if (at(Fault::Abi)) { fail("FW_READY ABI mismatch"); break; }
             if (at(Fault::GuardDuringBoot)) badWrite();
-            if (guardRejects != rejectsAtEntry) { fail("MSI: access guard refused a write during the boot"); break; }
+            if (guardRejects != rejectsAtEntry) { fail("access guard refused a write during the boot"); break; }
             ok = true;
         } while (false);
         BootOps bops {*this};
@@ -458,14 +458,14 @@ struct Dmic {
     bool startService() {
         if (streaming) return true;
         if (!dspOwned || !dspAlive() || captureQuarantined || loaderQuarantined) { capFail("preconditions"); return false; }
-        if (guardRejects) { capFail("MSI: access guard refused a write earlier"); return false; }
+        if (guardRejects) { capFail("access guard refused a write earlier"); return false; }
         if (at(Fault::CaptureBusy)) side(0, kSd6, hw.raw32(kSd6) | HDA::SD_CTL_RUN);
-        if (!select(false).ok()) { capFail("MSI capture SD[ISS-1] refused"); return false; }
+        if (!select(false).ok()) { capFail("capture SD[ISS-1] refused"); return false; }
         if (at(Fault::CaptureDma)) { sessionDma = 0; capFail("capture DMA alloc"); return false; }
         ring = 1; sessionDma = 2;
         captureOwned = true;
         if (at(Fault::CaptureSrst)) hw.srstStuck |= 1u << kCap;
-        if (!FailureIsolation::claimCapture(*this, FailureIsolation::Caps{kPp, kSpb}, cap, kCap, kCapTag, 0x10000, MsiDmic::hdaFormat, 3, 0x20000000ull)) {
+        if (!FailureIsolation::claimCapture(*this, FailureIsolation::Caps{kPp, kSpb}, cap, kCap, kCapTag, 0x10000, DmicHardware::hdaFormat, 3, 0x20000000ull)) {
             capFail("capture stream reset"); return false;
         }
         for (uint32_t i = 0; i < kSetupMsgs; ++i) {
@@ -486,7 +486,7 @@ struct Dmic {
             capFail("DMA did not start"); return false;
         }
         if (at(Fault::GuardDuringStart)) badWrite();
-        if (guardRejects) { capFail("MSI: access guard refused a write during the start"); return false; }
+        if (guardRejects) { capFail("access guard refused a write during the start"); return false; }
         streaming = true;
         captureResult = "OK continuous stereo DMA";
         return true;
@@ -701,7 +701,7 @@ void testEveryPath() {
 
 // Before any service exists: probe/start failure, NHLT absent or unparsable,
 // profile mismatch. The kext is then a PCI-only observer (BAR0 never mapped)
-// or, for a matched MSI board without the service, a ReadOnly observer.
+// or, for a matched board without the service, a ReadOnly observer.
 void testPreService() {
     struct NoOps {
         unsigned calls = 0;
@@ -717,15 +717,15 @@ void testPreService() {
         void finish() { ++calls; }
     } none;
     uint32_t clients = 0;
-    const Lifecycle::GateIn unmatched {true, false, false, false, true, true};   // no MSI service
+    const Lifecycle::GateIn unmatched {true, false, false, false, true, true};   // no capture service
     assert(Lifecycle::clientStart(none, unmatched, clients).gate == Gate::Unsupported && none.calls == 0);
     const Lifecycle::GateIn observer {false, false, false, false, true, true};
     assert(Lifecycle::clientStart(none, observer, clients).gate == Gate::Unsupported && none.calls == 0);
-    const Lifecycle::GateIn pending {true, true, false, false, true, true};    // MSI service, no IPC3 script
+    const Lifecycle::GateIn pending {true, true, false, false, true, true};    // capture service, no IPC3 script
     assert(Lifecycle::clientStart(none, pending, clients).gate == Gate::PendingIpc3 && none.calls == 0);
     // passes the gate (and then runs the bring-up tested below).
-    static_assert(MsiDmic::ipc3ScriptAvailable, "shipped MSI profile carries the IPC3 script");
-    const Lifecycle::GateIn shipped {true, true, MsiDmic::ipc3ScriptAvailable, false, true, true};
+    static_assert(DmicHardware::ipc3ScriptAvailable, "shipped DMIC hardware profile carries the IPC3 script");
+    const Lifecycle::GateIn shipped {true, true, DmicHardware::ipc3ScriptAvailable, false, true, true};
     assert(Lifecycle::startGate(shipped, 0) == Gate::Proceed);
     const HdaAccess::Layout ro {HdaAccess::Policy::ReadOnly, kBarLen, kGcap, kPp, kSpb, kMl};
     for (uint32_t o = 0; o + 4 <= kBarLen; o += 4) assert(!HdaAccess::bar0WriteAllowed(ro, o, 4, 0, 0));
@@ -776,18 +776,18 @@ void testAnalogStaysEnabled() {
 
 void testBoundsAndStatus() {
     using namespace FailureIsolation;
-    static_assert(startFitsBudget(kSetupMsgs, kStartMsgs, kStopMsgs, kTeardownMsgs), "MSI-size start bound");
-    constexpr uint32_t msiSetup = sizeof(MsiDmic::setup) / sizeof(MsiDmic::setup[0]),
-                       msiStart = sizeof(MsiDmic::start) / sizeof(MsiDmic::start[0]),
-                       msiStop = sizeof(MsiDmic::stop) / sizeof(MsiDmic::stop[0]),
-                       msiTeardown = sizeof(MsiDmic::teardown) / sizeof(MsiDmic::teardown[0]);
-    static_assert(startFitsBudget(msiSetup, msiStart, msiStop, msiTeardown), "MSI start bound");
-    assert(startWorstUs(msiSetup, msiStart, msiStop, msiTeardown) == 23938700u);
-    static_assert(msiSetup == kSetupMsgs && msiStart == kStartMsgs && msiStop == kStopMsgs && msiTeardown == kTeardownMsgs,
-                  "the fault model replays the MSI script's message counts");
+    static_assert(startFitsBudget(kSetupMsgs, kStartMsgs, kStopMsgs, kTeardownMsgs), "shipped-script-size start bound");
+    constexpr uint32_t profileSetup = sizeof(DmicHardware::setup) / sizeof(DmicHardware::setup[0]),
+                       profileStart = sizeof(DmicHardware::start) / sizeof(DmicHardware::start[0]),
+                       profileStop = sizeof(DmicHardware::stop) / sizeof(DmicHardware::stop[0]),
+                       profileTeardown = sizeof(DmicHardware::teardown) / sizeof(DmicHardware::teardown[0]);
+    static_assert(startFitsBudget(profileSetup, profileStart, profileStop, profileTeardown), "capture start bound");
+    assert(startWorstUs(profileSetup, profileStart, profileStop, profileTeardown) == 23938700u);
+    static_assert(profileSetup == kSetupMsgs && profileStart == kStartMsgs && profileStop == kStopMsgs && profileTeardown == kTeardownMsgs,
+                  "the fault model replays the capture script's message counts");
     assert(bootWorstUs() == 2u * 50000u + 50000u + 500000u + 300000u + 3000000u + 1000u + 1000000u + 20000u +
                             Lifecycle::dmaStopWorstUs() + 100000u);
-    assert(startWorstUs(20, 1, 2, 8) == 23938700u);   // 23.9 s nominal, MSI-size script
+    assert(startWorstUs(20, 1, 2, 8) == 23938700u);   // 23.9 s nominal, shipped-script-size script
     assert(startFitsBudget(20, 1, 2, 8) && !startFitsBudget(40, 1, 2, 8));   // the bound has teeth
     static_assert(kAttemptsPerStart == 1, "one attempt per explicit start");
     Status s;

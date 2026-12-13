@@ -2,6 +2,12 @@
 
 Changes to TGLDmic within AlderLakeAudio. The release history of the whole project is in [../CHANGELOG.md](../CHANGELOG.md).
 
+## AlderLakeAudio 0.1.4
+
+- `-tgldmicservice` enables the capture service. `-tgldmicmsisvc` is still accepted for the same service; both are read in one place, so setting both has the same effect as setting one.
+- `MsiDmicProfile.hpp` is now `DmicHardwareProfile.hpp` (namespace `DmicHardware`), and the MSI-prefixed members, functions and constants are renamed after what they do, for example `captureServiceEnabled`, `hardwareMatched` and `kTGLDmicProfileDmicHardware`. The test files `host_capture_script.cpp`, `test_hardware_profile.py` and `fixtures/supported-hardware-nhlt.bin` replace their MSI-named predecessors; the NHLT table bytes are unchanged.
+- Log messages, failure reasons and the `AccessPolicy` value use operational terms (`capture-service-setup`, `restricted DSP register access`). The registry key names, the interface version (3), the getInfo layout, profile id 3, the device UIDs and the bundle identifiers are unchanged.
+
 ## AlderLakeAudio 0.1.2
 
 - The kext matches only the Alder Lake controller `8086:51C8`. Before, it matched eight Intel controllers.

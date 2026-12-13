@@ -6,9 +6,9 @@
 //
 //   host_nhlt [NHLT.bin]
 // Default path (run from the TGLDmic directory, as tests/run-host-tests.sh does):
-//   tests/fixtures/msi-nhlt.bin (the MSI NHLT read from /sys/firmware/acpi/tables/NHLT)
+//   tests/fixtures/supported-hardware-nhlt.bin (the MSI NHLT read from /sys/firmware/acpi/tables/NHLT)
 #include "NhltCheck.hpp"
-#include "MsiDmicProfile.hpp"
+#include "DmicHardwareProfile.hpp"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -46,10 +46,10 @@ static Header header(const Bytes &b, uint32_t *len = nullptr) {
 
 int main(int argc, char **argv) {
     const char *path = argc > 1 ? argv[1]
-        : "tests/fixtures/msi-nhlt.bin";
+        : "tests/fixtures/supported-hardware-nhlt.bin";
     const Bytes real = readFile(path);
     if (real.empty()) { fprintf(stderr, "host_nhlt: cannot read %s\n", path); return 1; }
-    assert(real.size() == MsiDmic::nhltLinuxBytes);
+    assert(real.size() == DmicHardware::nhltLinuxBytes);
 
     // --- Real MSI table: valid, EP0 match, Linux hash -----------------------
     uint32_t len = 0;
@@ -59,8 +59,8 @@ int main(int argc, char **argv) {
     assert(r.declaredLen == 3918u && r.tableLen == 3918u && r.checksum == real[9]);
     assert(real[36] == 3);                                 // endpoint_count at offset 36 (EP0..EP2)
     char hex[65];
-    assert(NhltCheck::sha256Equals(real.data(), r.tableLen, MsiDmic::nhltLinuxSha256, hex));
-    assert(strcmp(hex, MsiDmic::nhltLinuxSha256) == 0);
+    assert(NhltCheck::sha256Equals(real.data(), r.tableLen, DmicHardware::nhltLinuxSha256, hex));
+    assert(strcmp(hex, DmicHardware::nhltLinuxSha256) == 0);
 
     // A kernel buffer longer than the table: the declared span is the table.
     Bytes padded = real; padded.resize(real.size() + 64, 0xA5);
@@ -102,11 +102,11 @@ int main(int argc, char **argv) {
 
     // --- EP0 device changed (valid header, re-sealed) -----------------------
     const uint32_t ep0 = NhltCheck::kMinTableBytes;        // first endpoint at offset 37
-    assert(real[ep0 + 4] == 2 && NhltCheck::le16(&real[ep0 + 8]) == 0xAE20);  // PDM, MSI EP0
+    assert(real[ep0 + 4] == 2 && NhltCheck::le16(&real[ep0 + 8]) == 0xAE20);  // PDM, DMIC EP0
     Bytes dev = real; dev[ep0 + 8] = 0x21; reseal(dev);    // 0xAE20 -> 0xAE21
     r = NhltCheck::evaluate(dev.data(), (uint32_t)dev.size());
     assert(r.header == Header::Ok && !r.ep0Match);
-    assert(!NhltCheck::sha256Equals(dev.data(), r.tableLen, MsiDmic::nhltLinuxSha256, hex));
+    assert(!NhltCheck::sha256Equals(dev.data(), r.tableLen, DmicHardware::nhltLinuxSha256, hex));
     Bytes dir = real; dir[ep0 + 17] = 0; reseal(dir);      // capture -> render
     assert(!NhltCheck::evaluate(dir.data(), (uint32_t)dir.size()).ep0Match);
 
@@ -133,6 +133,6 @@ int main(int argc, char **argv) {
         assert(!NhltCheck::evaluate(t.data(), (uint32_t)t.size()).ep0Match);
     }
 
-    printf("host_nhlt: OK (%s, %zu bytes, sha256 %s)\n", path, real.size(), MsiDmic::nhltLinuxSha256);
+    printf("host_nhlt: OK (%s, %zu bytes, sha256 %s)\n", path, real.size(), DmicHardware::nhltLinuxSha256);
     return 0;
 }

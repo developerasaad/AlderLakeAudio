@@ -11,7 +11,7 @@
 // No hardware, no kernel headers:
 //   c++ -std=c++17 -Wall -Wextra -Werror -Ikext/TGLDmic tests/host_sleepwake.cpp -o /tmp/host_sleepwake
 #include "SleepWake.hpp"
-#include "MsiDmicProfile.hpp"
+#include "DmicHardwareProfile.hpp"
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
@@ -91,20 +91,20 @@ struct Rig {
     bool isIdle() const { return !dma && !dspOn && !dspOwned && !powerHeld; }
 };
 
-// MsiReady: the shipped MSI service. MsiPending: a build without the IPC3
-// script. Observer: a matched board without -tgldmicmsisvc (no service).
-enum class Prof { MsiReady, MsiPending, Observer };
+// ServiceReady: the shipped capture service. ServicePending: a build without the IPC3
+// script. Observer: a matched board without the service argument (no service).
+enum class Prof { ServiceReady, ServicePending, Observer };
 GateIn gateFor(Prof p) {
     GateIn in {};
     in.serviceMode = p != Prof::Observer;
-    in.msiService = p != Prof::Observer;
-    in.ipc3ScriptAvailable = p != Prof::MsiPending;
+    in.captureServiceEnabled = p != Prof::Observer;
+    in.ipc3ScriptAvailable = p != Prof::ServicePending;
     in.quarantined = false;
     in.controllerReady = true;
     in.observedEnough = true;
     return in;
 }
-bool onDemand(Prof p) { return p == Prof::MsiReady; }
+bool onDemand(Prof p) { return p == Prof::ServiceReady; }
 // One driver instance plus its user clients (TGLDmicUserClient::started).
 struct Driver {
     Prof prof;
@@ -182,24 +182,24 @@ bool same(const std::vector<Ev> &a, std::initializer_list<Ev> b) { return a == s
 
 void testMode() {
     using SleepWake::Mode;
-    assert(SleepWake::mode(gateFor(Prof::MsiReady)) == Mode::Service);
-    assert(SleepWake::mode(gateFor(Prof::MsiPending)) == Mode::PendingIpc3);
+    assert(SleepWake::mode(gateFor(Prof::ServiceReady)) == Mode::Service);
+    assert(SleepWake::mode(gateFor(Prof::ServicePending)) == Mode::PendingIpc3);
     assert(SleepWake::mode(gateFor(Prof::Observer)) == Mode::Inactive);
-    GateIn noService = gateFor(Prof::MsiReady); noService.msiService = false;
+    GateIn noService = gateFor(Prof::ServiceReady); noService.captureServiceEnabled = false;
     assert(SleepWake::mode(noService) == Mode::Inactive);
-    noService = gateFor(Prof::MsiReady); noService.serviceMode = false;
+    noService = gateFor(Prof::ServiceReady); noService.serviceMode = false;
     assert(SleepWake::mode(noService) == Mode::Inactive);
-    // The shipped MSI profile has its IPC3 script, so it takes part in
-    // sleep/wake. MsiPending stands for a build without one.
-    static_assert(MsiDmic::ipc3ScriptAvailable, "shipped MSI profile carries the IPC3 script");
-    GateIn shipped = gateFor(Prof::MsiPending);
-    shipped.ipc3ScriptAvailable = MsiDmic::ipc3ScriptAvailable;
+    // The shipped DMIC hardware profile has its IPC3 script, so it takes part in
+    // sleep/wake. ServicePending stands for a build without one.
+    static_assert(DmicHardware::ipc3ScriptAvailable, "shipped DMIC hardware profile carries the IPC3 script");
+    GateIn shipped = gateFor(Prof::ServicePending);
+    shipped.ipc3ScriptAvailable = DmicHardware::ipc3ScriptAvailable;
     assert(SleepWake::mode(shipped) == Mode::Service);
 }
 
-// Observer and an MSI profile without a script: no access on sleep or wake, state unchanged.
+// Observer and an DMIC hardware profile without a script: no access on sleep or wake, state unchanged.
 void testInactiveModes() {
-    for (Prof p : {Prof::MsiPending, Prof::Observer}) {
+    for (Prof p : {Prof::ServicePending, Prof::Observer}) {
         Driver d(p);
         for (int i = 0; i < 20; ++i) {
             d.start(0); d.check();
@@ -219,7 +219,7 @@ void testInactiveModes() {
 // Sleep while idle: IOKit does not call a child that holds no power. The
 // handler itself, if run, only drops the (absent) hold.
 void testSleepIdle() {
-    for (Prof p : {Prof::MsiReady}) {
+    for (Prof p : {Prof::ServiceReady}) {
         Driver d(p);
         d.sleep(); d.check();
         assert(d.handlerRuns == 0 && d.rig.ev.empty());
@@ -236,7 +236,7 @@ void testSleepIdle() {
 // Sleep while capturing with 1..N clients: stop capture (refcount ignored),
 // DSP off, hold released, stream invalidated, clients remembered, no restart.
 void testSleepWhileCapturing() {
-    for (Prof p : {Prof::MsiReady}) {
+    for (Prof p : {Prof::ServiceReady}) {
         const uint32_t maxN = onDemand(p) ? 1 : 8;
         for (uint32_t n = 1; n <= maxN; ++n) {
             Driver d(p, 8);
@@ -263,7 +263,7 @@ void testSleepWhileCapturing() {
 // Wake then the first start boots the DSP again, even if it reads as alive.
 // Wake with no client starts nothing; the old clients' stops touch nothing.
 void testWake() {
-    for (Prof p : {Prof::MsiReady}) {
+    for (Prof p : {Prof::ServiceReady}) {
         {
             Driver d(p);
             d.start(0);
@@ -307,7 +307,7 @@ void testWake() {
 
 // A sleep request that arrives while a start or stop holds the command gate.
 void testSleepDuringStartStop() {
-    for (Prof p : {Prof::MsiReady}) {
+    for (Prof p : {Prof::ServiceReady}) {
         {
             // During powerUp of the first client: no power held yet, so no
             // callback; the grant never comes; nothing else is touched.
@@ -346,7 +346,7 @@ void testSleepDuringStartStop() {
 
 // Repeated sleep/wake cycles: one boot per cycle, counters consistent.
 void testRepeatedCycles() {
-    for (Prof p : {Prof::MsiReady}) {
+    for (Prof p : {Prof::ServiceReady}) {
         Driver d(p);
         const unsigned cycles = 50;
         for (unsigned c = 0; c < cycles; ++c) {
@@ -370,10 +370,10 @@ void testRepeatedCycles() {
 
 void testBounds() {
     using namespace SleepWake;
-    static_assert(sizeof(MsiDmic::stop) / sizeof(MsiDmic::stop[0]) == 2 &&
-                  sizeof(MsiDmic::teardown) / sizeof(MsiDmic::teardown[0]) == 8, "MSI stop/teardown sizes");
-    static_assert(quiesceFitsBudget(sizeof(MsiDmic::stop) / sizeof(MsiDmic::stop[0]),
-                                    sizeof(MsiDmic::teardown) / sizeof(MsiDmic::teardown[0])), "MSI sleep quiesce budget");
+    static_assert(sizeof(DmicHardware::stop) / sizeof(DmicHardware::stop[0]) == 2 &&
+                  sizeof(DmicHardware::teardown) / sizeof(DmicHardware::teardown[0]) == 8, "capture stop/teardown sizes");
+    static_assert(quiesceFitsBudget(sizeof(DmicHardware::stop) / sizeof(DmicHardware::stop[0]),
+                                    sizeof(DmicHardware::teardown) / sizeof(DmicHardware::teardown[0])), "capture sleep quiesce budget");
     assert(quiesceWorstUs(2, 8) == 520900u + 9u * 500000u + 3u * 50000u);
     assert(quiesceWorstUs(2, 8) == 5170900u);
     assert(quiesceFitsBudget(2, 8));
@@ -392,7 +392,7 @@ void testBounds() {
 void testFuzz() {
     uint64_t seed = 0x10C3A5EEDULL;
     auto next = [&seed]() { seed = seed * 6364136223846793005ULL + 1442695040888963407ULL; return (uint32_t)(seed >> 33); };
-    const Prof profs[] = {Prof::MsiReady, Prof::MsiPending, Prof::Observer};
+    const Prof profs[] = {Prof::ServiceReady, Prof::ServicePending, Prof::Observer};
     unsigned steps = 0, sleepsWhileStreaming = 0, rebootsAfterWake = 0, midCallSleeps = 0;
     for (Prof p : profs) {
         for (int trial = 0; trial < 1200; ++trial) {

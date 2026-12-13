@@ -6,7 +6,7 @@
 // place of the hardware helpers. No hardware, no kernel headers:
 //   c++ -std=c++17 -Wall -Wextra -Werror -Ikext/TGLDmic tests/host_lifecycle.cpp -o /tmp/host_lifecycle
 #include "Lifecycle.hpp"
-#include "MsiDmicProfile.hpp"
+#include "DmicHardwareProfile.hpp"
 #include "DmaSg.hpp"
 #include <cassert>
 #include <cstdint>
@@ -49,14 +49,14 @@ struct Rig {
     bool isIdle() const { return !dma && !dspOn && !dspOwned && !powerHeld; }
 };
 
-// MsiReady: the shipped MSI service. MsiPending: a build without the IPC3
-// script. Observer: a matched board without -tgldmicmsisvc (no service).
-enum class Prof { MsiReady, MsiPending, Observer };
+// ServiceReady: the shipped capture service. ServicePending: a build without the IPC3
+// script. Observer: a matched board without the service argument (no service).
+enum class Prof { ServiceReady, ServicePending, Observer };
 GateIn gateFor(Prof p) {
     GateIn in {};
     in.serviceMode = p != Prof::Observer;
-    in.msiService = p != Prof::Observer;
-    in.ipc3ScriptAvailable = p != Prof::MsiPending;
+    in.captureServiceEnabled = p != Prof::Observer;
+    in.ipc3ScriptAvailable = p != Prof::ServicePending;
     in.quarantined = false;
     in.controllerReady = true;
     in.observedEnough = true;
@@ -68,44 +68,44 @@ bool same(const std::vector<Ev> &a, std::initializer_list<Ev> b) {
 
 void testGate() {
     assert(kMinObservedSamples == 15);
-    // No service: the observer, and a service flag without the MSI service.
+    // No service: the observer, and a service flag without the capture service.
     GateIn in = gateFor(Prof::Observer);
     assert(startGate(in, 0) == Gate::Unsupported);
-    in = gateFor(Prof::MsiReady); in.serviceMode = false;
+    in = gateFor(Prof::ServiceReady); in.serviceMode = false;
     assert(startGate(in, 0) == Gate::Unsupported);
-    in = gateFor(Prof::MsiReady); in.msiService = false;
+    in = gateFor(Prof::ServiceReady); in.captureServiceEnabled = false;
     assert(startGate(in, 0) == Gate::Unsupported);
-    // MSI service: one kernel client, only when ready.
-    in = gateFor(Prof::MsiReady);
+    // capture service: one kernel client, only when ready.
+    in = gateFor(Prof::ServiceReady);
     assert(startGate(in, 0) == Gate::Proceed);
     assert(startGate(in, 1) == Gate::Busy);
     in.quarantined = true;      assert(startGate(in, 0) == Gate::NotReady);
-    in = gateFor(Prof::MsiReady); in.controllerReady = false; assert(startGate(in, 0) == Gate::NotReady);
-    in = gateFor(Prof::MsiReady); in.observedEnough = false;  assert(startGate(in, 0) == Gate::NotReady);
-    // MSI: the pending guard is checked before readiness/busy, so the refusal
+    in = gateFor(Prof::ServiceReady); in.controllerReady = false; assert(startGate(in, 0) == Gate::NotReady);
+    in = gateFor(Prof::ServiceReady); in.observedEnough = false;  assert(startGate(in, 0) == Gate::NotReady);
+    // capture service: the pending guard is checked before readiness/busy, so the refusal
     // is always reported as "pending IPC3 script".
-    in = gateFor(Prof::MsiPending);
+    in = gateFor(Prof::ServicePending);
     assert(startGate(in, 0) == Gate::PendingIpc3);
     in.quarantined = true; in.controllerReady = false; in.observedEnough = false;
     assert(startGate(in, 0) == Gate::PendingIpc3);
     assert(startGate(in, 1) == Gate::PendingIpc3);
-    in = gateFor(Prof::MsiReady);
+    in = gateFor(Prof::ServiceReady);
     assert(startGate(in, 0) == Gate::Proceed);
     assert(startGate(in, 1) == Gate::Busy);
     in.observedEnough = false;  assert(startGate(in, 0) == Gate::NotReady);
 }
 
-// A profile with no IPC3 script (the shape MsiDmicProfile.hpp had before the
+// A profile with no IPC3 script (the shape DmicHardwareProfile.hpp had before the
 namespace NoScriptProfile { constexpr bool ipc3ScriptAvailable = false; }
 
-void testShippedMsiProceeds() {
-    static_assert(MsiDmic::ipc3ScriptAvailable, "shipped MSI profile carries the IPC3 script");
-    assert(msiStartAllowed(MsiDmic::ipc3ScriptAvailable));
-    GateIn in = gateFor(Prof::MsiPending);
-    in.ipc3ScriptAvailable = MsiDmic::ipc3ScriptAvailable;
+void testShippedServiceProceeds() {
+    static_assert(DmicHardware::ipc3ScriptAvailable, "shipped DMIC hardware profile carries the IPC3 script");
+    assert(captureStartAllowed(DmicHardware::ipc3ScriptAvailable));
+    GateIn in = gateFor(Prof::ServicePending);
+    in.ipc3ScriptAvailable = DmicHardware::ipc3ScriptAvailable;
     assert(startGate(in, 0) == Gate::Proceed && startGate(in, 1) == Gate::Busy);
     in.observedEnough = false; assert(startGate(in, 0) == Gate::NotReady);
-    in = gateFor(Prof::MsiPending); in.ipc3ScriptAvailable = MsiDmic::ipc3ScriptAvailable;
+    in = gateFor(Prof::ServicePending); in.ipc3ScriptAvailable = DmicHardware::ipc3ScriptAvailable;
     Rig rig; uint32_t clients = 0;
     for (int i = 0; i < 50; ++i) {
         StartOutcome o = clientStart(rig, in, clients);
@@ -120,10 +120,10 @@ void testShippedMsiProceeds() {
 
 // DSP or firmware access and leaves the refcount at 0.
 void testPendingGuard() {
-    assert(!msiStartAllowed(NoScriptProfile::ipc3ScriptAvailable));
-    assert(msiStartAllowed(true));
+    assert(!captureStartAllowed(NoScriptProfile::ipc3ScriptAvailable));
+    assert(captureStartAllowed(true));
 
-    GateIn in = gateFor(Prof::MsiPending);
+    GateIn in = gateFor(Prof::ServicePending);
     in.ipc3ScriptAvailable = NoScriptProfile::ipc3ScriptAvailable;
     Rig rig; uint32_t clients = 0;
     for (int i = 0; i < 50; ++i) {
@@ -136,14 +136,14 @@ void testPendingGuard() {
 
 void testBringUpOrder() {
     Rig rig; uint32_t clients = 0;
-    StartOutcome o = clientStart(rig, gateFor(Prof::MsiReady), clients);
+    StartOutcome o = clientStart(rig, gateFor(Prof::ServiceReady), clients);
     assert(o.gate == Gate::Proceed && o.result == StartResult::Streaming && clients == 1);
     assert(same(rig.ev, {Ev::PowerUp, Ev::FwRunning, Ev::Boot, Ev::Claim, Ev::Pipeline}));
     assert(rig.dma && rig.dspOn && rig.powerHeld);
 
     // Second kernel client on an on-demand service is refused without access.
     rig.ev.clear();
-    o = clientStart(rig, gateFor(Prof::MsiReady), clients);
+    o = clientStart(rig, gateFor(Prof::ServiceReady), clients);
     assert(o.gate == Gate::Busy && clients == 1 && rig.ev.empty());
 
     assert(clientStop(rig, clients) == StopResult::TornDown);
@@ -152,12 +152,12 @@ void testBringUpOrder() {
 
     // Firmware already running (DSP left up): no second boot.
     Rig up; up.fwAlreadyRunning = true; clients = 0;
-    assert(clientStart(up, gateFor(Prof::MsiReady), clients).result == StartResult::Streaming);
+    assert(clientStart(up, gateFor(Prof::ServiceReady), clients).result == StartResult::Streaming);
     assert(same(up.ev, {Ev::PowerUp, Ev::FwRunning, Ev::Claim, Ev::Pipeline}));
 }
 
 // Refcount of the Lifecycle::start / clientStop templates: start on the first
-// client, stop on the last. The MSI gate admits one kernel client (Busy), so
+// client, stop on the last. The hardware gate admits one kernel client (Busy), so
 // this drives Lifecycle::start directly to cover its refcount.
 void testRefcount() {
     for (uint32_t n = 1; n <= 8; ++n) {
@@ -180,18 +180,18 @@ void testRefcount() {
 void testRollback() {
     {
         Rig rig; rig.failPower = true; uint32_t clients = 0;
-        assert(clientStart(rig, gateFor(Prof::MsiReady), clients).result == StartResult::PowerFailed);
+        assert(clientStart(rig, gateFor(Prof::ServiceReady), clients).result == StartResult::PowerFailed);
         assert(clients == 0 && same(rig.ev, {Ev::PowerUp, Ev::ReleasePower}) && rig.isIdle());
     }
     {
         Rig rig; rig.failBoot = true; uint32_t clients = 0;
-        assert(clientStart(rig, gateFor(Prof::MsiReady), clients).result == StartResult::BootFailed);
+        assert(clientStart(rig, gateFor(Prof::ServiceReady), clients).result == StartResult::BootFailed);
         assert(clients == 0 && same(rig.ev, {Ev::PowerUp, Ev::FwRunning, Ev::Boot, Ev::AbandonBoot}));
         assert(rig.isIdle());
     }
     {
         Rig rig; rig.failPipeline = true; uint32_t clients = 0;
-        assert(clientStart(rig, gateFor(Prof::MsiReady), clients).result == StartResult::PipelineFailed);
+        assert(clientStart(rig, gateFor(Prof::ServiceReady), clients).result == StartResult::PipelineFailed);
         assert(clients == 0 && rig.ev.back() == Ev::Rollback && rig.isIdle());
         // A failed start leaves nothing to stop.
         assert(clientStop(rig, clients) == StopResult::NotRunning);
@@ -199,9 +199,9 @@ void testRollback() {
     {
         // Recovery: after a rollback the next request performs a clean bring-up.
         Rig rig; rig.failPipeline = true; uint32_t clients = 0;
-        clientStart(rig, gateFor(Prof::MsiReady), clients);
+        clientStart(rig, gateFor(Prof::ServiceReady), clients);
         rig.failPipeline = false; rig.ev.clear();
-        assert(clientStart(rig, gateFor(Prof::MsiReady), clients).result == StartResult::Streaming);
+        assert(clientStart(rig, gateFor(Prof::ServiceReady), clients).result == StartResult::Streaming);
         assert(same(rig.ev, {Ev::PowerUp, Ev::FwRunning, Ev::Boot, Ev::Claim, Ev::Pipeline}));
         assert(clientStop(rig, clients) == StopResult::TornDown && rig.isIdle());
     }
@@ -225,11 +225,11 @@ void testBoundedStop() {
 //   * clients > 0   =>  capture streaming                            (8.1)
 //   * bring-ups - tear-downs == (clients > 0 ? 1 : 0)               (refcount)
 //   * on-demand services hold at most one kernel client
-//   * MSI with the script pending: zero accesses, ever               (8.1, 8.12)
+//   * capture service with the script pending: zero accesses, ever               (8.1, 8.12)
 void testRandomSequences() {
     uint64_t seed = 0x8A1BDA2ULL;
     auto next = [&seed]() { seed = seed * 6364136223846793005ULL + 1442695040888963407ULL; return (uint32_t)(seed >> 33); };
-    const Prof profs[] = {Prof::MsiReady, Prof::MsiPending, Prof::Observer};
+    const Prof profs[] = {Prof::ServiceReady, Prof::ServicePending, Prof::Observer};
     unsigned runs = 0;
     for (Prof p : profs) {
         for (int trial = 0; trial < 300; ++trial) {
@@ -254,7 +254,7 @@ void testRandomSequences() {
                 assert(clients == 0 || rig.streaming());
                 assert(rig.bringUps - rig.tearDowns == (clients ? 1u : 0u));
                 assert(clients <= 1);
-                if (p != Prof::MsiReady) assert(rig.ev.empty() && clients == 0);
+                if (p != Prof::ServiceReady) assert(rig.ev.empty() && clients == 0);
                 ++runs;
             }
         }
@@ -466,7 +466,7 @@ struct DmaRig {
 void testFragmentedAllocationCycles() {
     LowMem mem;
     DmaRig rig(mem);
-    GateIn in = gateFor(Prof::MsiReady);
+    GateIn in = gateFor(Prof::ServiceReady);
     uint32_t clients = 0, open = 0;
     for (int cycle = 0; cycle < 50; cycle++) {
         mem.churn();
@@ -497,7 +497,7 @@ void testFragmentedAllocationCycles() {
 
 int main() {
     testGate();
-    testShippedMsiProceeds();
+    testShippedServiceProceeds();
     testPendingGuard();
     testBringUpOrder();
     testRefcount();
@@ -507,7 +507,7 @@ int main() {
     testBufferReleaseOnClose();
     testFragmentedAllocationCycles();
     std::printf("host_lifecycle: all lifecycle checks passed "
-                "(gate, shipped MSI proceeds: 50 sessions, no-script pending guard, order, refcount, rollback, "
+                "(gate, shipped capture service proceeds: 50 sessions, no-script pending guard, order, refcount, rollback, "
                 "2 s stop budget, 54000 random steps, "
                 "ring release on the last close: 50 sessions + 20000 random steps)\n");
     return 0;

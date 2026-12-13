@@ -12,7 +12,7 @@ This version supports one configuration:
 - cAVS 2.5 DSP, two-channel PDM microphone, IPC3 firmware `sof-adl.ri` (Sound Open Firmware 2.2.0-57864)
 - macOS Sequoia on x86_64
 
-The kext matches only the controller `8086:51C8`. It then checks the PCI subsystem, the pinned firmware and the NHLT microphone endpoint, and does nothing on other hardware. It captures only when the boot argument `-tgldmicmsisvc` is set; without it, a matched board gets a read-only register observer. The upstream Tiger Lake, Comet Lake and Acer Aspire 5 code paths are removed.
+The kext matches only the controller `8086:51C8`. It then checks the PCI subsystem, the pinned firmware and the NHLT microphone endpoint, and does nothing on other hardware. It captures only when the boot argument `-tgldmicservice` is set (the earlier name `-tgldmicmsisvc` is still accepted); without it, a matched board gets a read-only register observer. The upstream Tiger Lake, Comet Lake and Acer Aspire 5 code paths are removed.
 
 ## Layout
 

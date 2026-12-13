@@ -36,7 +36,7 @@ int main() {
     assert(restoredVolumeDb(true, INFINITY) == kVolumeDefaultDB && restoredVolumeDb(true, 99.f) == 36.f);
     assert(restoredVolumeDb(true, -5.f) == 0.f && restoredVolumeDb(true, 20.f) == 20.f);
     // HAL path (no DSP gain control): mute -> gain 0, else 10^(dB/20).
-    static_assert(!kDspGainControl, "DSP gain waits for the MSI IPC3 script");
+    static_assert(!kDspGainControl, "DSP gain waits for the IPC3 capture script");
     GainPlan p = planGain(12.f, false, kDspGainControl);
     assert(!p.dsp && std::fabs(p.halGain - 3.98107170553497) < 1e-12);
     p = planGain(12.f, true, kDspGainControl);

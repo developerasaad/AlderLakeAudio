@@ -1,15 +1,16 @@
 # Copyright (c) 2026 Asaad Khan.
 # All rights reserved.
 # Part of AlderLakeAudio. See LICENSE and NOTICE at the repository root.
-"""MSI IPC3 script: the arrays in MsiDmicProfile.hpp
-hash to the converter's normalized_sha256 and carry the MSI DAI/stream values."""
+"""IPC3 capture script: the arrays in DmicHardwareProfile.hpp
+hash to the converter's normalized_sha256 and carry the DAI/stream values of
+the Linux trace recorded on the MSI Modern 14 C12MO."""
 import hashlib
 import pathlib
 import re
 import struct
 import unittest
 
-PROFILE = pathlib.Path(__file__).resolve().parents[1] / "kext/TGLDmic/MsiDmicProfile.hpp"
+PROFILE = pathlib.Path(__file__).resolve().parents[1] / "kext/TGLDmic/DmicHardwareProfile.hpp"
 NORMALIZED_SHA256 = "50ea7e22e2033c6ddf25bc561972e2497854476281c6b9af63599cf013355527"
 
 
@@ -18,7 +19,7 @@ def arrays(text):
     return [(int(n), [int(x.strip(), 16) for x in row.split(",")]) for n, row in rows]
 
 
-class MsiProfile(unittest.TestCase):
+class HardwareProfile(unittest.TestCase):
     def setUp(self):
         self.text = PROFILE.read_text()
         self.msgs = arrays(self.text)

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.4
+
+- TGLDmic's capture service is enabled with the boot argument `-tgldmicservice`. The earlier name `-tgldmicmsisvc` is still accepted and enables the same service, so existing OpenCore configurations need no change.
+- Source files, identifiers, log messages and test names describe what the code does instead of carrying an `MSI` prefix. `MsiDmicProfile.hpp` is now `DmicHardwareProfile.hpp`, and the NHLT test table is `supported-hardware-nhlt.bin` with unchanged contents. Hardware identification and capture provenance still name the MSI Modern 14 C12MO.
+- AudioService logs `hardware identity verified` and reports an unsupported machine as `hardwareIdentityMismatch`.
+- The TGLDmic IORegistry diagnostic keys (`Msi*`, `NhltMsiEp0Match`), the diagnostic boot arguments `-tgldmicmsiboot` and `-tgldmicmsicap`, the interface version (3), profile id 3, the device UIDs, the firmware and the IPC3 script are unchanged.
+
 ## 0.1.3
 - The standalone `alc-verb` command-line tool, its GPL-licensed sources and its Xcode target are removed, together with `Tools/dump_coeff.sh`, which ran it. No release contained the tool. The AppleALC kext and its `ALCUserClient` interface are unchanged.
 - AudioService's AppleALC user-client connection and hardware identity walk are rewritten from AppleALC's interface, and the provider class constant is renamed `alcUserClientProviderClass`. Behaviour is unchanged.

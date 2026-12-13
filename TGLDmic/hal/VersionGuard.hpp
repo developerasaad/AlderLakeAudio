@@ -14,7 +14,7 @@
 //   VersionMismatch     registry or getInfo version != kTGLDmicInterfaceVersion
 //   NoProfile           the hardware gate selected no capture profile
 //   FirmwareFailed      the firmware failed its SHA-256 check (kext refuses it)
-//   PendingIpc3         MSI capture waits for the IPC3 script (compiled into the kext)
+//   PendingIpc3         capture waits for the IPC3 script (compiled into the kext)
 // For these the HAL publishes no device, logs once with the service's registry
 // entry ID, and never opens, maps or starts that service again. The only
 // re-evaluation is a new service (a new IOKit match notification, for example
@@ -36,9 +36,9 @@ constexpr const char *refusalName(Refusal r) {
          : r == Refusal::VersionMismatch ? "interface version mismatch"
          : r == Refusal::NoProfile ? "no capture profile"
          : r == Refusal::FirmwareFailed ? "firmware integrity check failed"
-         : "capture pending the MSI IPC3 script";
+         : "capture pending the IPC3 capture script";
 }
-// Logged with os_log_error; PendingIpc3 (a kext without the MSI script) with os_log.
+// Logged with os_log_error; PendingIpc3 (a kext without the capture script) with os_log.
 constexpr bool refusalIsError(Refusal r) { return r != Refusal::None && r != Refusal::PendingIpc3; }
 
 // The terminal refusal behind a publish decision, or None when the reason may

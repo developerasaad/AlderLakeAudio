@@ -3,7 +3,7 @@
 // Modifications: Copyright (c) 2026 Asaad Khan. All rights reserved.
 // See LICENSE and NOTICE at the repository root.
 // SOF IPC3 message descriptor and the STREAM_PCM_PARAMS word indices the driver
-// patches at run time. The MSI message script is in MsiDmicProfile.hpp.
+// patches at run time. The capture message script is in DmicHardwareProfile.hpp.
 #pragma once
 #include <stdint.h>
 struct IpcMsg { uint32_t cmd; uint16_t words; uint16_t patch; const uint32_t *data; const char *name; };

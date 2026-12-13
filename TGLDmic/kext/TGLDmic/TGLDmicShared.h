@@ -43,14 +43,14 @@ enum {
     kTGLDmicStateDspUp     = 1u << 0,
     kTGLDmicStateStreaming = 1u << 1,
     kTGLDmicStateService   = 1u << 2,
-    // Informational: the service is up but capture bring-up is pending the MSI
-    // IPC3 script (a build without it). Added in interface version 2 (with the
+    // Informational: the service is up but capture bring-up is pending the
+    // IPC3 capture script (a build without it). Added in interface version 2 (with the
     // getInfo profile/caps fields); the same condition is reported as
     // kTGLDmicCapPendingIpc3 in the caps word.
     kTGLDmicStatePending   = 1u << 3,
     // Failed: the last bring-up failed (DSP boot, pipeline, power request) and stays
     // failed until the next explicit client start, or a DMA was quarantined /
-    // the MSI access guard refused a write, which stays failed until reboot.
+    // the register access guard refused a write, which stays failed until reboot.
     // The reason is in the registry (FailureReason, FailurePhase). Added in
     // interface version 3.
     kTGLDmicStateFailed    = 1u << 4,
@@ -79,19 +79,19 @@ enum {
 // the upstream Tiger Lake / Comet Lake and Acer Aspire 5 profiles; this driver
 // no longer reports them, and they stay reserved.
 enum {
-    kTGLDmicProfileNone   = 0,   // no capture profile: PCI-only observer or unmatched hardware
-    kTGLDmicProfileLegacy = 1,   // reserved (upstream Tiger Lake / Comet Lake)
-    kTGLDmicProfileAcer   = 2,   // reserved (upstream Acer Aspire 5 A515-57)
-    kTGLDmicProfileMsi    = 3,   // MSI Modern 14 C12MO (2ch)
+    kTGLDmicProfileNone         = 0,   // no capture profile: PCI-only observer or unmatched hardware
+    kTGLDmicProfileLegacy       = 1,   // reserved (upstream Tiger Lake / Comet Lake)
+    kTGLDmicProfileAcer         = 2,   // reserved (upstream Acer Aspire 5 A515-57)
+    kTGLDmicProfileDmicHardware = 3,   // MSI Modern 14 C12MO DMIC (2ch), DmicHardwareProfile.hpp
 };
 
 // Capability + firmware-integrity flags — getInfo scalarOutput[kTGLDmicInfoCaps].
-// For the MSI profile exactly one of CaptureReady / PendingIpc3 is set once the
+// For the DMIC hardware profile exactly one of CaptureReady / PendingIpc3 is set once the
 // firmware check has run. At most one of FirmwareOk / FirmwareFail is set;
 // neither means no check has run yet.
 enum {
     kTGLDmicCapCaptureReady = 1u << 0,   // the profile's capture script is wired: a client start can capture
-    kTGLDmicCapPendingIpc3  = 1u << 1,   // the MSI IPC3 script is not in this build: starts are refused
+    kTGLDmicCapPendingIpc3  = 1u << 1,   // the IPC3 capture script is not in this build: starts are refused
     kTGLDmicCapFirmwareOk   = 1u << 2,   // last firmware load: SHA-256 matched the profile-pinned hash
     kTGLDmicCapFirmwareFail = 1u << 3,   // last firmware load: integrity check failed, DSP boot refused
 };

@@ -3,7 +3,7 @@
 // Part of AlderLakeAudio. See LICENSE and NOTICE at the repository root.
 // Host test of HdaAccess.hpp, the rules for sharing the HDA controller with
 // AppleHDA (the DMIC-safe set; audit items K1-K13). Covers GCAP
-// decoding, the fixed MSI descriptor selection (no fallback), the single-bit
+// decoding, the fixed descriptor selection (no fallback), the single-bit
 // RMW helpers and the BAR0 / PCI config / BAR4 write guard. No hardware:
 //   c++ -std=c++17 -Wall -Wextra -Werror -Ikext/TGLDmic tests/host_hda_access.cpp -o /tmp/host_hda_access
 #include "HdaAccess.hpp"
@@ -167,7 +167,7 @@ bool inRange(uint32_t off, uint32_t w, uint32_t base, uint32_t len) { return off
 // Offsets every policy must refuse (audit "Forbidden"): global block and ML link power.
 bool forbiddenAll(uint32_t off, uint32_t w) { return inRange(off, w, 0, 0x80) || inRange(off, w, kMl, kMlSpan); }
 
-// The audit's allowed-write list for the MSI service at GCAP 0x9701.
+// The audit's allowed-write list for the capture service at GCAP 0x9701.
 bool strictExpected(uint32_t off, uint32_t w) {
     for (uint32_t sd : { 0x140u, 0x260u })
         if (off >= sd && off + w <= sd + 0x20) return (off == sd && w == 4) || off >= sd + 3;

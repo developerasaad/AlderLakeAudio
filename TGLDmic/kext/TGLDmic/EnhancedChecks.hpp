@@ -13,16 +13,17 @@ namespace Enhanced {
 //   subsystem == 0x13FE1462  <= register 0x2C: subsystem 0x13FE << 16 | subsystem vendor 0x1462
 // fwBytes pins the SOF ADL image (sof-adl.ri, 525056 bytes). optedIn is the
 // explicit boot-arg opt-in.
-constexpr bool msiBootCandidate(uint32_t pci, uint32_t subsystem, uint32_t fwBytes, bool optedIn) {
+constexpr bool matchesControllerIdentity(uint32_t pci, uint32_t subsystem, uint32_t fwBytes, bool optedIn) {
     return optedIn && pci == 0x51c88086u && subsystem == 0x13FE1462u && fwBytes == 525056u;
 }
-// The NHLT must contain a PDM capture endpoint with the MSI EP0 identity. Link
-// type 2 is NHLT_LINK_DMIC; direction 1 is capture.
-constexpr bool msiNhltEp0Match(uint32_t linkType, uint16_t vendorId, uint16_t deviceId,
+// The NHLT must contain a PDM capture endpoint with the EP0 identity of the
+// MSI Modern 14 C12MO DMIC. Link type 2 is NHLT_LINK_DMIC; direction 1 is
+// capture.
+constexpr bool matchesDmicEndpoint(uint32_t linkType, uint16_t vendorId, uint16_t deviceId,
                                uint8_t direction, uint32_t channels, uint32_t rate) {
     return linkType == 2u &&        // PDM / NHLT_LINK_DMIC
            vendorId == 0x8086u &&   // Intel
-           deviceId == 0xAE20u &&   // MSI EP0 PDM device id
+           deviceId == 0xAE20u &&   // EP0 PDM device id of the MS-14J1 NHLT
            direction == 1u &&       // capture
            channels == 2u && rate == 48000u;
 }

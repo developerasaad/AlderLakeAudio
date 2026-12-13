@@ -4,25 +4,25 @@
 // See LICENSE and NOTICE at the repository root.
 #include "EnhancedChecks.hpp"
 #include "IpcReplay.hpp"
-#include "MsiDmicProfile.hpp"
+#include "DmicHardwareProfile.hpp"
 #include <cassert>
 #include <cstdio>
 using namespace Enhanced;
 int main() {
-    // The MSI gate: exact PCI word, exact subsystem, pinned firmware size, opt-in.
-    assert(msiBootCandidate(0x51c88086, 0x13FE1462, 525056, true));
-    assert(!msiBootCandidate(0x51c88086, 0x13FE1462, 525056, false));
-    assert(!msiBootCandidate(0x51c88086, 0x16161025, 525056, true));   // Acer Aspire 5 subsystem
-    assert(!msiBootCandidate(0x51c88086, 0x13FF1462, 525056, true));
-    assert(!msiBootCandidate(0x51c88086, 0x13FE1462, 0, true));
-    assert(!msiBootCandidate(0x43c88086, 0x13FE1462, 525056, true));   // Tiger Lake-H
-    assert(!msiBootCandidate(0xa0c88086, 0x13FE1462, 525056, true));   // Tiger Lake-LP
-    assert(!msiBootCandidate(0x02c88086, 0x13FE1462, 525056, true));   // Comet Lake
-    assert(msiNhltEp0Match(2, 0x8086, 0xAE20, 1, 2, 48000));
-    assert(!msiNhltEp0Match(2, 0x8086, 0xAE20, 1, 4, 48000));
-    assert(!msiNhltEp0Match(2, 0x8086, 0xAE21, 1, 2, 48000));
-    assert(!msiNhltEp0Match(1, 0x8086, 0xAE20, 1, 2, 48000));
-    assert(!msiNhltEp0Match(2, 0x8086, 0xAE20, 0, 2, 48000));
+    // The hardware gate: exact PCI word, exact subsystem, pinned firmware size, opt-in.
+    assert(matchesControllerIdentity(0x51c88086, 0x13FE1462, 525056, true));
+    assert(!matchesControllerIdentity(0x51c88086, 0x13FE1462, 525056, false));
+    assert(!matchesControllerIdentity(0x51c88086, 0x16161025, 525056, true));   // Acer Aspire 5 subsystem
+    assert(!matchesControllerIdentity(0x51c88086, 0x13FF1462, 525056, true));
+    assert(!matchesControllerIdentity(0x51c88086, 0x13FE1462, 0, true));
+    assert(!matchesControllerIdentity(0x43c88086, 0x13FE1462, 525056, true));   // Tiger Lake-H
+    assert(!matchesControllerIdentity(0xa0c88086, 0x13FE1462, 525056, true));   // Tiger Lake-LP
+    assert(!matchesControllerIdentity(0x02c88086, 0x13FE1462, 525056, true));   // Comet Lake
+    assert(matchesDmicEndpoint(2, 0x8086, 0xAE20, 1, 2, 48000));
+    assert(!matchesDmicEndpoint(2, 0x8086, 0xAE20, 1, 4, 48000));
+    assert(!matchesDmicEndpoint(2, 0x8086, 0xAE21, 1, 2, 48000));
+    assert(!matchesDmicEndpoint(1, 0x8086, 0xAE20, 1, 2, 48000));
+    assert(!matchesDmicEndpoint(2, 0x8086, 0xAE20, 0, 2, 48000));
     assert(idleStream(0, 0, 0, 7));
     assert(!idleStream(2, 0, 0, 7));
     assert(!idleStream(1u << 20, 0, 0, 7));
@@ -52,14 +52,14 @@ int main() {
         assert(ipcRequest(msg.words, msg.data[0]));
         assert(msg.cmd == msg.data[1]);
     };
-    for (auto &m : MsiDmic::setup) check(m);
-    for (auto &m : MsiDmic::start) check(m);
-    for (auto &m : MsiDmic::stop) check(m);
-    for (auto &m : MsiDmic::teardown) check(m);
-    assert(MsiDmic::msg19[kPcmParamPhy] == 0);
-    assert(MsiDmic::msg19[kPcmParamTagCh] == 0x00020001);
-    assert(MsiDmic::msg19[kPcmParamPeriod] == 16384);
-    assert(MsiDmic::msg19[17] == 48000);
-    assert(MsiDmic::hdaFormat == 0x41);
+    for (auto &m : DmicHardware::setup) check(m);
+    for (auto &m : DmicHardware::start) check(m);
+    for (auto &m : DmicHardware::stop) check(m);
+    for (auto &m : DmicHardware::teardown) check(m);
+    assert(DmicHardware::msg19[kPcmParamPhy] == 0);
+    assert(DmicHardware::msg19[kPcmParamTagCh] == 0x00020001);
+    assert(DmicHardware::msg19[kPcmParamPeriod] == 16384);
+    assert(DmicHardware::msg19[17] == 48000);
+    assert(DmicHardware::hdaFormat == 0x41);
     std::printf("host_checks: OK\n");
 }

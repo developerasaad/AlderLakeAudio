@@ -7,7 +7,7 @@
 // The CoreAudio side (applyPublication with the guard) is tests/hal_source_contract.cpp.
 #include "TGLDmicShared.h"
 #include "InterfaceInfo.hpp"
-#include "MsiDmicProfile.hpp"
+#include "DmicHardwareProfile.hpp"
 #include "../hal/VersionGuard.hpp"
 #include <cassert>
 #include <cstdint>
@@ -65,12 +65,12 @@ static Publish probe(Hal &h, const Service &s) {
 }
 
 int main() {
-    // msiPending: a profile without an IPC3 script. msiCap / msiBadFw: the
-    static_assert(MsiDmic::ipc3ScriptAvailable, "shipped MSI profile carries the IPC3 script");
-    const Inputs msiPending {true, false, InterfaceInfo::kFwVerified};
-    const Inputs msiCap     {true, MsiDmic::ipc3ScriptAvailable, InterfaceInfo::kFwVerified};
-    const Inputs msiBadFw   {true, MsiDmic::ipc3ScriptAvailable, InterfaceInfo::kFwRejected};
-    const Inputs adlObs     {false, false, InterfaceInfo::kFwUnchecked};
+    // pendingScript: a profile without an IPC3 script. serviceVerified / serviceRejected: the
+    static_assert(DmicHardware::ipc3ScriptAvailable, "shipped DMIC hardware profile carries the IPC3 script");
+    const Inputs pendingScript   {true, false, InterfaceInfo::kFwVerified};
+    const Inputs serviceVerified {true, DmicHardware::ipc3ScriptAvailable, InterfaceInfo::kFwVerified};
+    const Inputs serviceRejected {true, DmicHardware::ipc3ScriptAvailable, InterfaceInfo::kFwRejected};
+    const Inputs adlObs          {false, false, InterfaceInfo::kFwUnchecked};
     static_assert(kTGLDmicInterfaceVersion == 3, "HAL guard expects interface version 3");
     const uint64_t v = kTGLDmicInterfaceVersion;
 
@@ -85,7 +85,7 @@ int main() {
         assert(terminalRefusal({p, InfoStatus::Ok}) == Refusal::None);         // may change: re-probed
     for (InfoStatus st : {InfoStatus::BadCount, InfoStatus::NotService, InfoStatus::BadRate, InfoStatus::BadGeometry})
         assert(terminalRefusal({Publish::InfoInvalid, st}) == Refusal::None);
-    // Pending-IPC3 (a build without the MSI script): default level. The other terminal refusals are errors.
+    // Pending-IPC3 (a build without the capture script): default level. The other terminal refusals are errors.
     assert(!refusalIsError(Refusal::PendingIpc3) && !refusalIsError(Refusal::None));
     for (Refusal r : {Refusal::NoInterfaceVersion, Refusal::VersionMismatch, Refusal::NoProfile, Refusal::FirmwareFailed})
         assert(refusalIsError(r));
@@ -102,7 +102,7 @@ int main() {
     {
         Hal h;
         Service old {0x100000a01, true, 1, {}};
-        fillInfo(msiCap, kTGLDmicStateService, old.reply);
+        fillInfo(serviceVerified, kTGLDmicStateService, old.reply);
         assert(probe(h, old) == Publish::InfoInvalid && h.terminalLogs == 1 && h.errorLogs == 1);
         assert(h.guard.refused(old.id) == Refusal::VersionMismatch);
         for (int i = 0; i < 100; ++i) {
@@ -117,9 +117,9 @@ int main() {
     {
         Hal h;
         Service a {0x1001, true, v + 1, {}}, b {0x1002, true, 1, {}}, c {0x1003, true, v, {}};   // newer, older, matching
-        fillInfo(msiCap, kTGLDmicStateService, a.reply);
-        fillInfo(msiCap, kTGLDmicStateService, b.reply);
-        fillInfo(msiCap, kTGLDmicStateService, c.reply);
+        fillInfo(serviceVerified, kTGLDmicStateService, a.reply);
+        fillInfo(serviceVerified, kTGLDmicStateService, b.reply);
+        fillInfo(serviceVerified, kTGLDmicStateService, c.reply);
         probe(h, a); probe(h, a);
         assert(h.terminalLogs == 1);
         assert(planProbe(h.guard, b.id, true, 1).step == ProbeStep::Refuse);   // new service: evaluated
@@ -134,13 +134,13 @@ int main() {
     {
         Hal h;
         Service s {0x2001, true, v, {}};
-        fillInfo(msiCap, kTGLDmicStateService, s.reply);
+        fillInfo(serviceVerified, kTGLDmicStateService, s.reply);
         assert(probe(h, s) == Publish::Yes && h.published && h.opens == 1 && h.terminalLogs == 0);
         assert(probe(h, s) == Publish::Yes && h.opens == 2);                   // re-probe allowed
         assert(h.guard.refused(s.id) == Refusal::None);
         // Registry matches but getInfo reports another version: terminal mismatch after the open.
         Service t {0x2002, true, v, {}};
-        fillInfo(msiCap, kTGLDmicStateService, t.reply);
+        fillInfo(serviceVerified, kTGLDmicStateService, t.reply);
         t.reply[kTGLDmicInfoVersion] = v + 1;
         assert(probe(h, t) == Publish::InfoInvalid && h.guard.refused(t.id) == Refusal::VersionMismatch);
         assert(h.terminalLogs == 1 && h.opens == 3);
@@ -151,7 +151,7 @@ int main() {
     {
         Hal h;
         Service s {0x3001, false, 0, {}};
-        fillInfo(msiCap, kTGLDmicStateService, s.reply);                         // would publish if opened
+        fillInfo(serviceVerified, kTGLDmicStateService, s.reply);                         // would publish if opened
         assert(planProbe(h.guard, s.id, false, 0).step == ProbeStep::Refuse);
         assert(probe(h, s) == Publish::NoInterfaceVersion && !h.published);
         for (int i = 0; i < 10; ++i) probe(h, s);
@@ -162,28 +162,28 @@ int main() {
     {
         Hal h;
         Service pend {0x4001, true, v, {}}, fw {0x4002, true, v, {}}, none {0x4003, true, v, {}};
-        fillInfo(msiPending, kTGLDmicStateService | kTGLDmicStatePending, pend.reply);
-        fillInfo(msiBadFw, kTGLDmicStateService, fw.reply);
+        fillInfo(pendingScript, kTGLDmicStateService | kTGLDmicStatePending, pend.reply);
+        fillInfo(serviceRejected, kTGLDmicStateService, fw.reply);
         fillInfo(adlObs, kTGLDmicStateService, none.reply);
         for (int i = 0; i < 5; ++i) { probe(h, pend); probe(h, fw); probe(h, none); }
         assert(h.opens == 3 && h.terminalLogs == 3 && h.errorLogs == 2 && !h.published);   // one open each
         assert(h.guard.refused(pend.id) == Refusal::PendingIpc3 && h.guard.refused(fw.id) == Refusal::FirmwareFailed &&
                h.guard.refused(none.id) == Refusal::NoProfile);
     }
-    // --- the shipped MSI service (script built in, firmware matched): published, no refusal ---
+    // --- the shipped capture service (script built in, firmware matched): published, no refusal ---
     {
         Hal h;
-        Service msi {0x4101, true, v, {}};
-        fillInfo(msiCap, kTGLDmicStateService, msi.reply);
-        assert(!(msi.reply[kTGLDmicInfoCaps] & kTGLDmicCapPendingIpc3));
-        assert(probe(h, msi) == Publish::Yes && h.published && h.terminalLogs == 0);
-        assert(h.guard.refused(msi.id) == Refusal::None);
+        Service shippedService {0x4101, true, v, {}};
+        fillInfo(serviceVerified, kTGLDmicStateService, shippedService.reply);
+        assert(!(shippedService.reply[kTGLDmicInfoCaps] & kTGLDmicCapPendingIpc3));
+        assert(probe(h, shippedService) == Publish::Yes && h.published && h.terminalLogs == 0);
+        assert(h.guard.refused(shippedService.id) == Refusal::None);
     }
     // --- transient refusals are not terminal: re-probed, rate-limited by the caller ---
     {
         Hal h;
         Service s {0x5001, true, v, {}};
-        fillInfo(msiCap, kTGLDmicStateService, s.reply);
+        fillInfo(serviceVerified, kTGLDmicStateService, s.reply);
         s.reply[kTGLDmicInfoCaps] = 0;                                         // not capture-ready
         probe(h, s); probe(h, s);
         assert(h.opens == 2 && h.terminalLogs == 0 && h.otherRefusals == 2 && h.guard.refused(s.id) == Refusal::None);
@@ -214,7 +214,7 @@ int main() {
                 svc[i].haveProperty = rng() % 5 != 0;
                 svc[i].property = rng() % 3 == 0 ? rng() % 5 : v;
                 const unsigned kind = rng() % 4;
-                fillInfo(kind == 0 ? msiPending : kind == 1 ? adlObs : kind == 2 ? msiCap : msiBadFw,
+                fillInfo(kind == 0 ? pendingScript : kind == 1 ? adlObs : kind == 2 ? serviceVerified : serviceRejected,
                          kind == 0 ? kTGLDmicStateService | kTGLDmicStatePending : kTGLDmicStateService, svc[i].reply);
             }
             for (int step = 0; step < 40; ++step) {

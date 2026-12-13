@@ -63,7 +63,7 @@ class Sha256HostTests(unittest.TestCase):
                                      capture_output=True, text=True)
                 self.assertEqual(res.returncode, 0, res.stderr)
                 self.assertIn(PINNED_SHA, res.stdout)
-                self.assertIn("matches MSI profile pinned firmware identity: yes", res.stdout)
+                self.assertIn("matches DMIC hardware profile pinned firmware identity: yes", res.stdout)
                 # Cross-check against Python's hashlib on the same bytes.
                 self.assertEqual(hashlib.sha256(sof.read_bytes()).hexdigest(), PINNED_SHA)
 

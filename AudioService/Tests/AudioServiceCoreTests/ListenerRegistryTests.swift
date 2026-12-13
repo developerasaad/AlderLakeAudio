@@ -47,7 +47,7 @@ private let jackConnected = addr(0x6A61_636B, 0x6F75_7470) // 'jack' / 'outp'
 private let defaults = [addr(0x644F_7574), addr(0x6449_6E20), addr(0x734F_7574)]   // dOut, dIn , sOut
 
 final class ListenerRegistryTests: XCTestCase {
-    func testStopRemovesEveryListenerOfTheJackAgentPattern() {
+    func testStopRemovesEveryListenerOfTheJackObserverPattern() {
         let fake = FakeCoreAudio()
         let reg = ListenerRegistry(backend: fake)
         // Listener.start: device list + coreaudiod restart on the system object.

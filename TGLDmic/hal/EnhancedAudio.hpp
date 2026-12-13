@@ -51,18 +51,19 @@ constexpr InfoStatus checkInfo(const uint64_t *info, uint32_t count) {
 //
 // The device UID is a fixed string, not derived from the IORegistry entry ID,
 // a PID or the time, so it is the same on every boot and after every wake.
-// It is the upstream base name plus the kTGLDmicProfile* id: MSI (id 3) is
+// It is the upstream base name plus the kTGLDmicProfile* id: the DMIC
+// hardware profile (id 3) is
 // "TGLDmic_InternalMic_P3_UID". AudioService and the CoreAudio settings of an
 // installed system refer to it, so it never changes. Every other profile id
 // has no device.
-#define kTGLDmicDeviceUIDMsi           "TGLDmic_InternalMic_P3_UID"
-#define kTGLDmicDeviceModelUIDMsi      "TGLDmic_InternalMic_P3_ModelUID"
-static_assert(kTGLDmicProfileMsi == 3, "kTGLDmicDeviceUIDMsi embeds the MSI profile id 3");
+#define kTGLDmicDeviceUID           "TGLDmic_InternalMic_P3_UID"
+#define kTGLDmicDeviceModelUID      "TGLDmic_InternalMic_P3_ModelUID"
+static_assert(kTGLDmicProfileDmicHardware == 3, "kTGLDmicDeviceUID embeds the DMIC hardware profile id 3");
 constexpr const char *deviceUID(uint64_t profile) {
-    return profile == kTGLDmicProfileMsi ? kTGLDmicDeviceUIDMsi : nullptr;
+    return profile == kTGLDmicProfileDmicHardware ? kTGLDmicDeviceUID : nullptr;
 }
 constexpr const char *deviceModelUID(uint64_t profile) {
-    return profile == kTGLDmicProfileMsi ? kTGLDmicDeviceModelUIDMsi : nullptr;
+    return profile == kTGLDmicProfileDmicHardware ? kTGLDmicDeviceModelUID : nullptr;
 }
 
 // Stream format of the published device, from the getInfo reply. The rate is
@@ -102,7 +103,7 @@ constexpr bool sameFormat(const DeviceFormat &a, const DeviceFormat &b) {
 }
 
 // Publish decision. The HAL publishes the device only for a driver that can
-// capture: a valid reply (checkInfo), the MSI profile and
+// capture: a valid reply (checkInfo), the DMIC hardware profile and
 // the capture-ready flag, with neither pending-IPC3 nor a firmware-integrity
 // failure. Otherwise it publishes no device, so no client ever records silence
 // from a device that cannot capture. The first three reasons come from the
@@ -134,7 +135,7 @@ constexpr const char *publishName(Publish p) {
          : p == Publish::InfoInvalid ? "getInfo reply rejected"
          : p == Publish::NoProfile ? "no capture profile"
          : p == Publish::FirmwareFailed ? "firmware integrity check failed"
-         : p == Publish::PendingIpc3 ? "capture pending the MSI IPC3 script"
+         : p == Publish::PendingIpc3 ? "capture pending the IPC3 capture script"
          : p == Publish::NotCaptureReady ? "driver not capture-ready"
          : p == Publish::NoInterfaceVersion ? "driver reports no interface version (" kTGLDmicInterfaceProperty
                                               " property missing or not a number)"
@@ -178,8 +179,8 @@ inline float restoredVolumeDb(bool present, float stored) {
     return present && finiteValue(stored) ? clampDb(stored) : kVolumeDefaultDB;
 }
 
-// DSP gain hook. The MSI IPC3 script contains a volume component (Dmic0,
-// MsiDmicProfile.hpp Script), but the kext has no gain method and reports no
+// DSP gain hook. The IPC3 capture script contains a volume component (Dmic0,
+// DmicHardwareProfile.hpp Script), but the kext has no gain method and reports no
 // gain capability. kDspGainControl stays false and the HAL applies volume and
 // mute itself. A DSP gain would need a new user-client method (an interface
 // change), a gain flag in the getInfo caps, and dspDb / dspMute sent from

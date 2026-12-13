@@ -2,13 +2,13 @@
 // TGLDmic contributors. BSD-3-Clause; see TGLDmic/LICENSE.
 // Modifications: Copyright (c) 2026 Asaad Khan. All rights reserved.
 // See LICENSE and NOTICE at the repository root.
-// The MSI on-demand capture service: replay the MSI SOF IPC3 sequence for PCM 6 "DMIC"
+// The on-demand capture service: replay the recorded SOF IPC3 sequence for PCM 6 "DMIC"
 // (pipeline 10) and stream 2-channel 48 kHz S32_LE audio into the ring the HAL maps.
 // Host side mirrors Linux hda_dsp_stream_hw_params() + hda_dsp_pcm_trigger(); all polled.
 #include "TGLDmic.hpp"
 #include "Regs.hpp"
 #include "IpcReplay.hpp"
-#include "MsiDmicProfile.hpp"
+#include "DmicHardwareProfile.hpp"
 #include "CaptureProfile.hpp"
 #include "EnhancedChecks.hpp"
 #include "Lifecycle.hpp"
@@ -82,11 +82,11 @@ bool TGLDmic::replay(const IpcMsg *list, uint32_t count, const char *phase) {
         if (!m.data || m.words < 2 || m.words > COUNT(buf) || !Enhanced::ipcRequest(m.words, m.data[0]) || m.data[1] != m.cmd || (m.patch == kPatchPcmParams && m.words <= kPcmParamPeriod)) { capFail("IPC message too large", m.words); return false; }
         memcpy(buf, m.data, m.words * 4);
         uint32_t reply[5] {};
-        // Runtime fields of STREAM_PCM_PARAMS from the MSI geometry
+        // Runtime fields of STREAM_PCM_PARAMS from the capture geometry
         // (CaptureProfile::patchPcmParams, host-tested): page table (below 4 GB,
         // checked in prepareCaptureStream), pages, ring, tag | channels, period.
         if (m.patch == kPatchPcmParams &&
-            !CaptureProfile::patchPcmParams(buf, m.words, CaptureProfile::kMsi, (uint32_t)ptBuf.iova, capStreamTag)) {
+            !CaptureProfile::patchPcmParams(buf, m.words, CaptureProfile::kCaptureGeometry, (uint32_t)ptBuf.iova, capStreamTag)) {
             capFail("PCM_PARAMS patch refused (stream tag)", capStreamTag); return false;
         }
         if (!ipcSend(buf, m.words, reply, 5)) {
@@ -131,8 +131,8 @@ bool TGLDmic::prepareCaptureStream(uint32_t idx, uint32_t tag) {
     // FailureIsolation::claimCapture, same register order as the base: PROCEN
     // (decouple -> DSP), SPIBE off for capture, stop/reset, then the ring BDL.
     // The claim records each change; FailureIsolation::releaseBits restores it.
-    // Format: the MSI SD_FMT, 2ch S32_LE 0x0041 (MsiDmic::hdaFormat).
-    const uint16_t fmt = CaptureProfile::kMsi.hdaFormat;
+    // Format: the capture SD_FMT, 2ch S32_LE 0x0041 (DmicHardware::hdaFormat).
+    const uint16_t fmt = CaptureProfile::kCaptureGeometry.hdaFormat;
     HdaRegs r = regs();
     if (!FailureIsolation::claimCapture(r, hdaCaps(), capClaim, idx, tag, RING_BYTES, fmt,
                                         (uint16_t)(cb.entries - 1), capBdl.iova)) {
@@ -190,11 +190,11 @@ bool TGLDmic::dspAlive(bool logReason) {
 
 // Host stream prepare + IPC setup + host DMA run + IPC trigger start (hda_dsp_pcm_hw_params/trigger order)
 bool TGLDmic::pipelineStart() {
-    return msiService ? startMsiService() : false;
+    return captureServiceEnabled ? startCaptureService() : false;
 }
 
 // ---------------- Service API ----------------
-// Lifecycle.hpp adapter: each Ops step is the hardware helper of the MSI
+// Lifecycle.hpp adapter: each Ops step is the hardware helper of the capture
 // service. The ordering, refcount and rollback live in Lifecycle::start /
 // clientStop and are host-tested (tests/host_lifecycle.cpp).
 struct TGLDmic::ServiceOps {
@@ -220,7 +220,7 @@ struct TGLDmic::ServiceOps {
     // failed boot never keeps AppleHDAController from idling.
     void abandonBoot() { self->keepRunning = false; self->releasePower(); }
     void claimDsp() {
-        if (self->msiService) self->msiDspOwned = true;
+        if (self->captureServiceEnabled) self->ownsDsp = true;
     }
     // The setup/start replay stops between IPC messages if system sleep is
     // waiting (Capture.cpp replay). Only here: rollback and teardown run in full.
@@ -234,7 +234,7 @@ struct TGLDmic::ServiceOps {
     bool powerLossPending() const { return self->powerLossPending; }
     bool captureActive() const { return self->captureActive(); }
     bool dspPowered() const {
-        return self->msiDspOwned || self->keepRunning || self->gatingState.off;
+        return self->ownsDsp || self->keepRunning || self->gatingState.off;
     }
     // Ignores the client refcount: stopService (trigger-stop, DMA stop/reset,
     // PCM_FREE + teardown, descriptor/PROCEN/SPIB release). Every wait is a
@@ -243,8 +243,8 @@ struct TGLDmic::ServiceOps {
     void stopCapture() {
         if (self->captureQuarantined || self->loaderQuarantined) {
             self->LOG("sleep: capture DMA quarantined earlier - not touched");
-        } else if (self->msiService) {
-            self->stopMsiService();
+        } else if (self->captureServiceEnabled) {
+            self->stopCaptureService();
         }
         if (self->captureQuarantined || self->loaderQuarantined) FailureIsolation::recordLatch(self->failState);
         self->streaming = false;
@@ -266,9 +266,9 @@ struct TGLDmic::ServiceOps {
         }
         self->gating(true);
         self->setNoSnoop(false);
-        self->msiDspOwned = false;
+        self->ownsDsp = false;
         self->keepRunning = false;
-        if (self->msiService) self->bootState = 0;
+        if (self->captureServiceEnabled) self->bootState = 0;
     }
     void invalidateStream() {
         self->streaming = false;
@@ -276,17 +276,17 @@ struct TGLDmic::ServiceOps {
         if (self->ringBuf.virt) { bzero(self->ringBuf.virt, self->ringBuf.size); self->ringBuf.sync(); }
     }
     void rollback() {
-        if (self->msiService) self->finishMsiService();
+        if (self->captureServiceEnabled) self->finishCaptureService();
     }
     void finish() {
-        if (self->msiService) self->finishMsiService();
+        if (self->captureServiceEnabled) self->finishCaptureService();
     }
 };
 
 Lifecycle::GateIn TGLDmic::lifecycleGate() const {
     return Lifecycle::GateIn{
-        serviceMode, msiService,
-        MsiDmic::ipc3ScriptAvailable, captureQuarantined || loaderQuarantined, ready,
+        serviceMode, captureServiceEnabled,
+        DmicHardware::ipc3ScriptAvailable, captureQuarantined || loaderQuarantined, ready,
         samples >= Lifecycle::kMinObservedSamples,
     };
 }
@@ -305,9 +305,9 @@ IOReturn TGLDmic::gatedStart(OSObject *o, void *, void *, void *, void *) {
     self->noteStart(out);
     switch (out.gate) {
         case Lifecycle::Gate::Unsupported: return kIOReturnUnsupported;
-        // A build without the MSI IPC3 script (MsiDmic::ipc3ScriptAvailable
+        // A build without the IPC3 capture script (DmicHardware::ipc3ScriptAvailable
         // false). Refused before any power hold or DSP/HDA/firmware access.
-        case Lifecycle::Gate::PendingIpc3: self->reportMsiPending(); return kIOReturnUnsupported;
+        case Lifecycle::Gate::PendingIpc3: self->reportCapturePending(); return kIOReturnUnsupported;
         case Lifecycle::Gate::NotReady: if (self->failureLatched()) self->publish(); return kIOReturnNotReady;
         case Lifecycle::Gate::Busy: return kIOReturnExclusiveAccess;
         case Lifecycle::Gate::Proceed: break;
@@ -438,13 +438,13 @@ IOReturn TGLDmic::clientStart() { return gate ? gate->runAction(gatedStart) : kI
 IOReturn TGLDmic::clientStop()  { return gate ? gate->runAction(gatedStop) : kIOReturnNotReady; }
 
 IOReturn TGLDmic::readPosition(uint64_t *dpibBytes, uint64_t *hostTime, uint64_t *gen) {
-    if (!msiService) return kIOReturnNotReady;
+    if (!captureServiceEnabled) return kIOReturnNotReady;
     return gate ? gate->runAction(gatedPosition, dpibBytes, hostTime, gen) : kIOReturnNotReady;
 }
 
 IOMemoryDescriptor *TGLDmic::ringMemory() {
-    if (!serviceMode || !msiService) return nullptr;
-    if (msiStartPending()) return nullptr;
+    if (!serviceMode || !captureServiceEnabled) return nullptr;
+    if (captureStartPending()) return nullptr;
     if (!gate || gate->runAction(gatedEnsureBuffers) != kIOReturnSuccess) return nullptr;
     if (!ringBuf.mem) return nullptr;
     ringBuf.mem->retain();
@@ -454,7 +454,7 @@ IOMemoryDescriptor *TGLDmic::ringMemory() {
 uint32_t TGLDmic::stateBits() {
     return (dspAlive() ? kTGLDmicStateDspUp : 0u) | (streaming ? kTGLDmicStateStreaming : 0u) |
            (serviceMode ? kTGLDmicStateService : 0u) |
-           (msiStartPending() ? kTGLDmicStatePending : 0u) |
+           (captureStartPending() ? kTGLDmicStatePending : 0u) |
            (FailureIsolation::failedBit(failState, failureLatched()) ? kTGLDmicStateFailed : 0u);
 }
 
@@ -463,12 +463,12 @@ bool TGLDmic::controllerReachable() {
 }
 
 // Failed until reboot: a DMA was quarantined (its descriptor and memory are
-// kept because the engine may still address them), or the MSI access guard
+// kept because the engine may still address them), or the register access guard
 // refused a write (guardRejects is never reset; bootDsp and startService
 // refuse while it is non-zero). The base already behaved this way; the bit
 // makes it visible through getInfo.
 bool TGLDmic::failureLatched() const {
-    return captureQuarantined || loaderQuarantined || (msiService && guardRejects);
+    return captureQuarantined || loaderQuarantined || (captureServiceEnabled && guardRejects);
 }
 
 // One explicit client start = one attempt (FailureIsolation::kAttemptsPerStart):
@@ -486,7 +486,7 @@ void TGLDmic::noteStart(const Lifecycle::StartOutcome &o) {
             failReason, failState.latched ? " - failed until reboot" : " - stays failed until the next client start");
     } else if (failState.latched && !failReason[0]) {
         snprintf(failReason, sizeof(failReason), "%s", captureQuarantined ? captureResult : loaderQuarantined ? bootResult
-                                                      : "MSI access guard refused a write; reboot required");
+                                                      : "register access guard refused a write; reboot required");
     }
     if (!failState.failed) failReason[0] = 0;
 }
@@ -494,17 +494,17 @@ void TGLDmic::noteStart(const Lifecycle::StartOutcome &o) {
 // profileId / capabilityBits / captureChannels / captureFrameBytes fill the
 // getInfo reply (indices kTGLDmicInfo* in TGLDmicShared.h). The values come
 // from the pure InterfaceInfo functions, which tests/host_interface.cpp checks.
-// The MSI profile delivers 2ch / 8-byte S32_LE frames. CaptureReady is set once
+// The DMIC hardware profile delivers 2ch / 8-byte S32_LE frames. CaptureReady is set once
 // the service has verified the firmware image against the pinned SHA-256
 // (start(), before registerService), PendingIpc3 only in a build without the
-// MSI IPC3 script.
-static_assert(MsiDmic::rate == TGLDmic::kRate, "getInfo reports the MSI rate (TGLDmic::kRate)");
-static_assert(MsiDmic::ringBytes == TGLDmic::kRingBytes, "getInfo reports the MSI ring size (TGLDmic::kRingBytes)");
+// IPC3 capture script.
+static_assert(DmicHardware::rate == TGLDmic::kRate, "getInfo reports the profile rate (TGLDmic::kRate)");
+static_assert(DmicHardware::ringBytes == TGLDmic::kRingBytes, "getInfo reports the profile ring size (TGLDmic::kRingBytes)");
 
 InterfaceInfo::Inputs TGLDmic::interfaceInputs() const {
     InterfaceInfo::Inputs in {};
-    in.msiCandidate = msiCandidate;
-    in.msiCaptureReady = MsiDmic::ipc3ScriptAvailable;
+    in.hardwareMatched = hardwareMatched;
+    in.ipc3ScriptAvailable = DmicHardware::ipc3ScriptAvailable;
     in.fwIntegrity = fwIntegrityState;
     return in;
 }
@@ -513,57 +513,57 @@ uint32_t TGLDmic::capabilityBits() const { return InterfaceInfo::capabilityBits(
 uint32_t TGLDmic::captureChannels() const { return InterfaceInfo::channels(interfaceInputs()); }
 uint32_t TGLDmic::captureFrameBytes() const { return InterfaceInfo::frameBytes(interfaceInputs()); }
 
-// The MSI service runs startService/stopService/finishService with the MSI
-// IPC3 script (CaptureProfile::kMsiScript).
+// The capture service runs startService/stopService/finishService with the
+// IPC3 script (CaptureProfile::kCaptureScript).
 namespace {
-using CaptureProfile::kMsiScript;
-static_assert(kMsiScript.setup == MsiDmic::setup && kMsiScript.teardown == MsiDmic::teardown,
-              "the MSI service replays the MSI arrays");
-// The ring, page table and BDL above use one geometry; the MSI profile must agree.
-static_assert(CaptureProfile::kMsi.ringBytes == RING_BYTES && CaptureProfile::kMsi.periodBytes == PERIOD_BYTES &&
-              CaptureProfile::pages(CaptureProfile::kMsi) == PAGES,
+using CaptureProfile::kCaptureScript;
+static_assert(kCaptureScript.setup == DmicHardware::setup && kCaptureScript.teardown == DmicHardware::teardown,
+              "the capture service replays the DmicHardware arrays");
+// The ring, page table and BDL above use one geometry; the DMIC hardware profile must agree.
+static_assert(CaptureProfile::kCaptureGeometry.ringBytes == RING_BYTES && CaptureProfile::kCaptureGeometry.periodBytes == PERIOD_BYTES &&
+              CaptureProfile::pages(CaptureProfile::kCaptureGeometry) == PAGES,
               "profile geometry must match the capture buffers");
 static_assert(Lifecycle::stopFitsBudget(Lifecycle::kTriggerStopMsgs), "pipeline stop exceeds 2 s budget");
-// The MSI stop list is TRIG_STOP, PCM_FREE: stopService sends [0] before the
-// DMA stop and [1] after it (commands checked in tests/host_msi_script.cpp).
-static_assert(COUNT(MsiDmic::stop) == Lifecycle::kTriggerStopMsgs + 1, "MSI stop list must be TRIG_STOP, PCM_FREE");
+// The capture stop list is TRIG_STOP, PCM_FREE: stopService sends [0] before the
+// DMA stop and [1] after it (commands checked in tests/host_capture_script.cpp).
+static_assert(COUNT(DmicHardware::stop) == Lifecycle::kTriggerStopMsgs + 1, "capture stop list must be TRIG_STOP, PCM_FREE");
 // 10.34 s with the poll-overhead factor, within the 15 s sleep budget.
-static_assert(SleepWake::quiesceFitsBudget(COUNT(MsiDmic::stop), COUNT(MsiDmic::teardown)),
-              "MSI sleep quiesce exceeds its budget");
-static_assert(FailureIsolation::startFitsBudget(COUNT(MsiDmic::setup), COUNT(MsiDmic::start),
-                                                COUNT(MsiDmic::stop), COUNT(MsiDmic::teardown)),
-              "MSI start attempt exceeds its budget");
+static_assert(SleepWake::quiesceFitsBudget(COUNT(DmicHardware::stop), COUNT(DmicHardware::teardown)),
+              "capture sleep quiesce exceeds its budget");
+static_assert(FailureIsolation::startFitsBudget(COUNT(DmicHardware::setup), COUNT(DmicHardware::start),
+                                                COUNT(DmicHardware::stop), COUNT(DmicHardware::teardown)),
+              "capture start attempt exceeds its budget");
 }
 
-bool TGLDmic::msiStartPending() const {
-    return msiService && !Lifecycle::msiStartAllowed(MsiDmic::ipc3ScriptAvailable);
+bool TGLDmic::captureStartPending() const {
+    return captureServiceEnabled && !Lifecycle::captureStartAllowed(DmicHardware::ipc3ScriptAvailable);
 }
 
 // Publish the "pending IPC3 script" state without touching the DSP or HDA.
 // Logged once so repeated client starts do not spam the log.
-void TGLDmic::reportMsiPending() {
+void TGLDmic::reportCapturePending() {
     captureState = 0;
     snprintf(captureResult, sizeof(captureResult),
-             "PENDING MSI IPC3 capture script (not in this build); no DSP/HDA write");
+             "PENDING IPC3 capture script (not in this build); no DSP/HDA write");
     setProperty("MsiCaptureReady", false);
     setProperty("MsiCapturePending", true);
-    if (!msiPendingLogged) {
-        LOG("msi: capture requested but this build has no MSI IPC3 script - "
+    if (!capturePendingLogged) {
+        LOG("capture: capture requested but this build has no IPC3 capture script - "
             "refusing before any DSP/HDA write (service stays idle, DSP not powered)");
-        msiPendingLogged = true;
+        capturePendingLogged = true;
     }
     publish();
 }
 
-// MSI service = the on-demand service with the MSI script. gatedStart refuses a
-// pending MSI start before any power hold; the checks here are defense in depth.
-bool TGLDmic::startMsiService() {
-    if (!msiService) return false;
-    if (msiStartPending() || !kMsiScript.available()) { reportMsiPending(); return false; }
-    return startService(kMsiScript, msiDspOwned);
+// Capture service = the on-demand service with the IPC3 script. gatedStart refuses a
+// pending capture start before any power hold; the checks here are defense in depth.
+bool TGLDmic::startCaptureService() {
+    if (!captureServiceEnabled) return false;
+    if (captureStartPending() || !kCaptureScript.available()) { reportCapturePending(); return false; }
+    return startService(kCaptureScript, ownsDsp);
 }
-bool TGLDmic::stopMsiService() { return stopService(kMsiScript); }
-void TGLDmic::finishMsiService() { finishService(kMsiScript, msiDspOwned); }
+bool TGLDmic::stopCaptureService() { return stopService(kCaptureScript); }
+void TGLDmic::finishCaptureService() { finishService(kCaptureScript, ownsDsp); }
 
 // First client: select an idle descriptor, run the profile's IPC3 setup, start
 // capture DMA, trigger, and require DPIB progress before reporting streaming.
@@ -579,21 +579,21 @@ bool TGLDmic::startService(const DmicServiceScript &s, bool dspOwned) {
         // The fixed capture descriptor SD[ISS-1] from GCAP: idle, tag unused by
         // any other input, PPCTL.GPROCEN = 1. Never a lower descriptor: if it is
         // not free, refuse with the reason.
-        if (guardRejects) { capFail("MSI: access guard refused a write earlier",guardRejects); return false; }
-        const HdaAccess::Selection sel=msiSelect(false);
+        if (guardRejects) { capFail("access guard refused a write earlier",guardRejects); return false; }
+        const HdaAccess::Selection sel=selectFixedDescriptor(false);
         if (!sel.ok()) {
             char what[80];
-            snprintf(what,sizeof(what),"MSI capture SD[ISS-1] refused: %s",HdaAccess::refusalText(sel.why));
+            snprintf(what,sizeof(what),"capture SD[ISS-1] refused: %s",HdaAccess::refusalText(sel.why));
             capFail(what,HdaAccess::captureIndex(gcapRaw)); return false;
         }
-        if (VS_DPIB_BASE+VS_DPIB_STRIDE*sel.index+4>bar0->getLength()) { capFail("MSI capture DPIB outside BAR0",sel.index); return false; }
+        if (VS_DPIB_BASE+VS_DPIB_STRIDE*sel.index+4>bar0->getLength()) { capFail("capture DPIB outside BAR0",sel.index); return false; }
         idx=sel.index; capStreamTag=sel.tag;
     }
     if (idx==UINT32_MAX) { capFail("no idle capture descriptor",0); return false; }
     if (!ensureCaptureBuffers()) { capFail("capture DMA alloc",0); return false; }
     const uint32_t sd=sdOffset(idx);
     if (!memoryDecoded() || !inD0() || !Enhanced::idleStream(r32(sd),r32(ppOffset+HDA::PP_PPCTL),everRunning,idx) ||
-        msiSelect(false).index!=idx) {
+        selectFixedDescriptor(false).index!=idx) {
         capFail("capture descriptor changed",idx); return false;
     }
     capInIndex=idx; captureState=0;
@@ -619,7 +619,7 @@ bool TGLDmic::startService(const DmicServiceScript &s, bool dspOwned) {
     if (!moved) { capFail("DMA did not start",idx); return false; }
     // A write the guard refused during the start means the sequence did not
     // run as written. Refuse (rollback); latched until reboot.
-    if (guardRejects) { capFail("MSI: access guard refused a write during the start",guardRejects); return false; }
+    if (guardRejects) { capFail("access guard refused a write during the start",guardRejects); return false; }
     generation++; streaming=true; captureState=1;
     snprintf(captureResult,sizeof(captureResult),"OK continuous stereo DMA");
     LOG("%s: continuous capture started, stream %u tag %u",s.tag,idx,capStreamTag);
