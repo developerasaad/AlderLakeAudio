@@ -103,6 +103,7 @@ make -C "$root/TGLDmic/kext" SDK="$tgldmic_sdk_relative"
 make -C "$root/TGLDmic/hal" clean
 make -C "$root/TGLDmic/hal"
 python3 -m unittest discover -s "$root/TGLDmic/tests" -v
+"$root/TGLDmic/tests/run-host-tests.sh"
 swift test --package-path "$root/AudioService"
 swift build -c release --arch x86_64 --package-path "$root/AudioService"
 
