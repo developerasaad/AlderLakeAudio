@@ -20,11 +20,19 @@ service_binary="$root/AudioService/.build/x86_64-apple-macosx/release/audioservi
 component_pkg="$packages/AlderLakeAudio-component.pkg"
 product_pkg="$out/AlderLakeAudio.pkg"
 lilu_kext=""
+lilu_project_backup=''
 applealc_dependency_settings=()
-lilu_dependency_settings=()
 require_tool() {
     command -v "$1" >/dev/null 2>&1 || { print -u2 "Required tool not found: $1"; exit 1; }
 }
+
+restore_lilu_project() {
+    if [[ -n "$lilu_project_backup" && -f "$lilu_project_backup" ]]; then
+        /bin/mv "$lilu_project_backup" "$deps/Lilu/Lilu.xcodeproj/project.pbxproj"
+        lilu_project_backup=''
+    fi
+}
+trap restore_lilu_project EXIT
 for tool in git xcodebuild make swift codesign pkgbuild productbuild ditto shasum plutil python3; do require_tool "$tool"; done
 
 expected_version_source="let audioServiceVersion = \"$version\""
@@ -42,33 +50,48 @@ expected_version_source="let audioServiceVersion = \"$version\""
 /bin/mkdir -p "$deps"
 deps=$(cd "$deps" && pwd)
 lilu_kext="$deps/Lilu/build/Debug/Lilu.kext"
+relative_path() {
+    /usr/bin/python3 -c 'import os, sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$1" "$2"
+}
+apple_deps_relative=$(relative_path "$deps" "$root/AppleALC")
+tgldmic_sdk_relative=$(relative_path "$deps/MacKernelSDK" "$root/TGLDmic/kext")
+for relative in "$apple_deps_relative" "$tgldmic_sdk_relative"; do
+    [[ "$relative" != *' '* ]] || {
+        print -u2 'Dependency paths must be representable as space-free relative compiler paths.'
+        exit 1
+    }
+done
 applealc_dependency_settings=(
-    ALDERLAKE_DEPS_ROOT="$deps"
-    MAC_KERNEL_SDK_ROOT="$deps/MacKernelSDK"
-    LILU_KEXT_ROOT="$lilu_kext"
-)
-lilu_dependency_settings=(
-    MAC_KERNEL_SDK_ROOT="$deps/MacKernelSDK"
-    KERNEL_EXTENSION_HEADER_SEARCH_PATHS="$deps/MacKernelSDK/Headers"
-    KERNEL_FRAMEWORK_HEADERS="$deps/MacKernelSDK/Headers"
-    "LIBRARY_SEARCH_PATHS=\$(inherited) $deps/MacKernelSDK/Library/universal"
+    ALDERLAKE_DEPS_ROOT="$apple_deps_relative"
+    MAC_KERNEL_SDK_ROOT="$apple_deps_relative/MacKernelSDK"
+    LILU_KEXT_ROOT="$apple_deps_relative/Lilu/build/Debug/Lilu.kext"
 )
 [[ ! -e "$root/AppleALC/MacKernelSDK" && ! -e "$root/AppleALC/Lilu.kext" && ! -e "$deps/Lilu/MacKernelSDK" ]] || {
     print -u2 'Component-local dependency paths must be removed before the build.'
     exit 1
 }
-[[ ! -e "$deps/Lilu/.git" || ! -e "$deps/Lilu/MacKernelSDK" ]] || {
-    print -u2 'Lilu dependency source tree contains a local MacKernelSDK path.'
-    exit 1
-}
-
 rm -rf "$out" "$stage" "$packages"
 /bin/mkdir -p "$out/Kexts" "$packages" \
     "$stage/root/Library/Audio/Plug-Ins/HAL" \
     "$stage/root/Library/Application Support/AlderLakeAudio" \
     "$stage/root/Library/LaunchAgents"
 
-(cd "$deps/Lilu" && xcodebuild -configuration Debug -arch x86_64 -jobs 1 "${lilu_dependency_settings[@]}")
+lilu_project="$deps/Lilu/Lilu.xcodeproj/project.pbxproj"
+lilu_project_backup=$(mktemp "${TMPDIR:-/tmp}/alderlake-lilu-project.XXXXXX")
+/bin/cp "$lilu_project" "$lilu_project_backup"
+/usr/bin/python3 - "$lilu_project" <<'PY'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+text = path.read_text()
+needle = "$(PROJECT_DIR)/MacKernelSDK"
+if needle not in text:
+    raise SystemExit("Lilu project does not contain the expected SDK path")
+path.write_text(text.replace(needle, "../MacKernelSDK"))
+PY
+(cd "$deps/Lilu" && xcodebuild -configuration Debug -arch x86_64 -jobs 1)
+restore_lilu_project
+/usr/bin/git -C "$deps/Lilu" diff --quiet -- Lilu.xcodeproj/project.pbxproj
 [[ -f "$lilu_kext/Contents/Resources/Headers/kern_api.hpp" && -f "$lilu_kext/Contents/Resources/Library/plugin_start.cpp" ]] || {
     print -u2 'Lilu development resources were not produced in the dependency directory.'
     exit 1
@@ -76,7 +99,7 @@ rm -rf "$out" "$stage" "$packages"
 
 (cd "$root/AppleALC" && bash Tools/zlib_pack.command && xcodebuild -configuration Release -arch x86_64 -jobs 1 "${applealc_dependency_settings[@]}")
 make -C "$root/TGLDmic/kext" clean
-make -C "$root/TGLDmic/kext" SDK="$deps/MacKernelSDK" FW_ADL="$root/TGLDmic/firmware/intel/sof-adl.ri"
+make -C "$root/TGLDmic/kext" SDK="$tgldmic_sdk_relative"
 make -C "$root/TGLDmic/hal" clean
 make -C "$root/TGLDmic/hal"
 python3 -m unittest discover -s "$root/TGLDmic/tests" -v

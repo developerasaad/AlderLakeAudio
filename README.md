@@ -56,7 +56,6 @@ A version increase committed to `main` is the automatic release signal: the
 workflow creates `v<VERSION>` against the exact validated commit and publishes
 the archive and checksum. To publish an existing unpublished version, use the
 **Build and release** workflow’s manual dispatch form and enable publication.
-The version input must match `VERSION` when supplied.
 
 The workflow refuses an existing published release or a tag pointing to another
 commit. An interrupted draft may be repaired only when its tag points to the
