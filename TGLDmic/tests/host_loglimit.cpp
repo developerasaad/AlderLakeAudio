@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2026, TGLDmic contributors.
 // Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
-// Host test for the log rate limit (task 13.2, Requirement 12.4): the table the
 // kext's logLine / logKeyed and the HAL's LOG_TEXT use (LogLimit.hpp). No
 // hardware, no kernel headers:
 //   c++ -std=c++17 -Wall -Wextra -Werror -Ikext/TGLDmic tests/host_loglimit.cpp -o /tmp/host_loglimit

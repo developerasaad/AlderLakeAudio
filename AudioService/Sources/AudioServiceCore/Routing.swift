@@ -1,40 +1,9 @@
-//
-//  Routing.swift
-//  RoutingCore
-//
-//  Swift mirror of the routing reducer reference model `tools/routing.py`
-//  (task 11.2, reworked for Option A). Same data model, same rules, same
-//  results: Tests/RoutingCoreTests/ReducerVectorTests.swift checks every
-//  vector the Python model produced (tools/gen_routing_vectors.py).
-//
-//  Pure, deterministic, total. No I/O, no CoreAudio. Devices are CoreAudio
-//  UIDs (Req 10.12). The full rule text is in tools/routing.py and
-//  evidence/routing-model.md. In short, per direction:
-//
-//    1. default missing (nil or not available): fallback target (Req 10.7, 12.6)
-//    2. default valid External: no change (Req 10.5, 10.6)
-//    3. default valid Local, jackChanged, jack definite: table target (10.1-10.4)
-//    4. default valid Local, jack Unknown: no change (6.3, 12.6)
-//    5. default valid Local, !jackChanged: no change, manual choice kept (10.8)
-//
-//  A target is issued only if available and different from the current
-//  default (12.7, 10.15). The system output follows a new output only if it
-//  was Local (10.9).
-//
-//  Output modes: combined (speaker == headphone, layout 200 Option A, AppleHDA
-//  flips the 'ispk'/'hdpn' data source natively) and distinct. RouteAction has
-//  no data-source field: the coordinator never sets the data source.
-//
-//  Input-only coordinator (task 11.7 rework, owner direction): output is
-//  native AppleHDA/macOS. reduceRoute keeps its output rules because the
-//  Requirement 10 property tests and the equivalence vectors depend on them,
-//  but the coordinator issues only coordinatorAction(x), the input part. It
-//  never sets the default output or the default system output.
-//
-//  Validates: Requirements 10.1-10.9, 10.12, 10.15, 12.6, 12.7.
-//
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
+
 import Foundation
 
+/// Input-only routing model. AppleHDA remains responsible for output selection.
 public typealias UID = String
 
 /// Whether a CoreAudio device is a Local_Device or an External_Device.
@@ -132,7 +101,6 @@ public struct RouteAction: Equatable {
     public static let noChange = RouteAction()
 }
 
-/// (output, input) targets of the Requirement 10 table; Unknown -> (nil, nil).
 public func localTargets(_ jack: JackState, _ local: LocalDevices) -> (UID?, UID?) {
     switch jack {
     case .unplugged: return (local.speaker, local.dmic)
@@ -185,7 +153,6 @@ public func reduceRoute(_ x: RouteInputs) -> RouteAction {
 
 /// (output, input) targets the rules chose that are not available
 /// (mirrors `routing.unavailable_targets`). The coordinator retries these
-/// after a jack transition (Req 10.14).
 public func unavailableTargets(_ x: RouteInputs) -> (output: UID?, input: UID?) {
     let (outT, inT) = localTargets(x.jack, x.local)
     let (outFb, inFb) = fallbackTargets(x.jack, x.local)
@@ -198,7 +165,6 @@ public func unavailableTargets(_ x: RouteInputs) -> (output: UID?, input: UID?) 
 
 /// What the Routing_Coordinator issues: the default input only (mirrors
 /// `routing.CoordinatorAction`). There is no output or system-output field:
-/// output is native AppleHDA/macOS (owner direction, task 11.7 rework).
 public struct CoordinatorAction: Equatable {
     public var setInput: UID?
 
@@ -217,7 +183,6 @@ public func coordinatorAction(_ x: RouteInputs) -> CoordinatorAction {
     CoordinatorAction(setInput: reduceRoute(x).setInput)
 }
 
-/// The input target the coordinator retries (Req 10.14), or nil
 /// (mirrors `routing.unavailable_input_target`).
 public func unavailableInputTarget(_ x: RouteInputs) -> UID? {
     unavailableTargets(x).input

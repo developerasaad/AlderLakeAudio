@@ -15,7 +15,6 @@
 
 struct IpcMsg;   // IpcReplay.hpp
 namespace InterfaceInfo { struct Inputs; }   // InterfaceInfo.hpp (getInfo field derivation)
-// IPC3 message script of one on-demand capture profile (task 8.6). Defined in
 // CaptureProfile.hpp (host-tested), with the Acer and MSI descriptors.
 struct DmicServiceScript;
 
@@ -42,7 +41,6 @@ public:
     IOMemoryDescriptor *ringMemory();             // retained; nullptr if not allocated
     uint32_t stateBits();                         // bit0 dsp up, bit1 streaming, bit2 service mode
     // getInfo contract fields exposed to the HAL (TGLDmicShared.h). The HAL reads
-    // these at startup alongside the interface version (Requirement 8.10).
     // Values come from InterfaceInfo.hpp (host-tested).
     uint32_t profileId() const;                   // kTGLDmicProfile*: active hardware profile
     uint32_t capabilityBits() const;              // kTGLDmicCap*: capture-ready / pending-IPC3 / firmware integrity
@@ -69,25 +67,18 @@ private:
     PlatformFamily platformFamily {kPlatformUnknown};
     uint32_t pciId {0};
     bool adlBootOnly {false}; // explicit experimental ROM test, never a capture profile
-    // MSI Modern 14 C12MO profile (task 8.3). msiCandidate = hardware PCI/subsystem
-    // + NHLT EP0 identity matched (Requirement 7.1); the IPC3 capture script is
-    // deferred to task 8.5, so a matched MSI board stays an observer (no DSP/HDA/
-    // firmware writes) today. Mutually exclusive with adlBootOnly (Requirement 7.3).
     bool msiCandidate {false};
     bool msiNhltMatch {false};
-    bool matchMsiProfile();   // evaluate the MSI gate; record dual identity (Req 7.5)
-    const char *msiGateReason {nullptr};   // why the MSI gate did not match (task 10.4, registry only)
-    // MSI on-demand capture lifecycle (task 8.6, Requirements 8.1, 8.3, 8.4,
+    bool matchMsiProfile();
+    const char *msiGateReason {nullptr};
     // 8.12). The MSI service is the Acer service parameterized by profile: both
     // run startService/stopService/finishService with their DmicServiceScript,
     // and both go through Lifecycle::clientStart/clientStop (Lifecycle.hpp).
     // msiService is the opted-in on-demand DSP service (-tgldmicmsisvc);
     // msiDspOwned tracks DSP ownership for the power-down. The MSI IPC3 script
-    // comes from the owner's Linux trace (task 8.5). A build whose
     // MsiDmic::ipc3ScriptAvailable is false performs NO DSP/HDA write and
     // reports a pending state.
     bool msiService {false};
-    // Matched MSI board without -tgldmicmsisvc (task 10.2): maps BAR0 and
     // publishes read-only register state for hardware checks H1-H8. The write
     // guard runs with HdaAccess::Policy::ReadOnly, so it cannot write anything.
     bool msiObserver {false};
@@ -125,7 +116,6 @@ private:
     bool ready {false};              // controller decoded + GCAP sane
     uint32_t badReads {0};
     OSArray *logRing {nullptr};      // last log lines, published as "Log" (IOLog may not reach `log show`)
-    // Task 13.2 (Requirement 12.4): every logLine goes through logLimit, keyed
     // by its text (logKeyed: by a fixed key), at most once per 60 s. logLock
     // (allocated first in start, freed in free) serializes the table and the
     // ring between the IOKit start thread, the work loop and the PM thread.
@@ -156,12 +146,11 @@ private:
     bool keepRunning {false};
     uint32_t bootState {0};           // 0 idle, 1 done ok, 2 failed
     uint32_t bootAttempts {0};        // boots since load; the per-change FSR trace runs on the first
-    bool lastBootFailed {false};      // and after a failed boot only (task 13.2, Req 12.4)
+    bool lastBootFailed {false};
     char bootResult[96] {};
     FailureIsolation::Gating gatingState {};   // DSP clock/power gating change and its saved bits (K11)
     DmaBuffer clBuf, bdlBuf;
 
-    // Every controller write goes through the HdaAccess guard (task 10.2). A
     // refused write is dropped, counted and logged; an MSI start then refuses.
     void w32(uint32_t off, uint32_t v) { if (bar0WriteOk(off, 4, v)) *reinterpret_cast<volatile uint32_t *>(hda + off) = v; }
     void w16(uint32_t off, uint16_t v) { if (bar0WriteOk(off, 2, v)) *reinterpret_cast<volatile uint16_t *>(hda + off) = v; }
@@ -186,7 +175,6 @@ private:
 
     uint32_t sdOffset(uint32_t globalIndex) { return 0x80 + 0x20 * globalIndex; }
     bool streamStopReset(uint32_t sd);
-    // Task 10.4 (Requirements 9.8, 9.9, 12.3): the descriptor claim/release
     // sequences, the gating change and the failure teardown order are the pure
     // templates of FailureIsolation.hpp, run through this backend (the guarded
     // accessors above), so every write still passes the HdaAccess guard.
@@ -206,7 +194,6 @@ private:
     struct BootOps;                  // FailureIsolation::unwind adapter for the bootDsp tail (DspBoot.cpp)
     struct ServiceUnwind;            // FailureIsolation::unwind adapter for finishService (Capture.cpp)
     bool controllerReachable();      // D0 and memory decoding: BAR accesses reach the controller
-    // Terminal failure state (Req 12.3): kTGLDmicStateFailed in getInfo, Failure* in the registry.
     FailureIsolation::Status failState {};
     char failReason[96] {};
     bool failureLatched() const;     // quarantine, or an MSI guard rejection: failed until reboot
@@ -224,7 +211,6 @@ private:
     bool corePowerUp();
     bool coreRun();
     void corePowerDown();
-    // Firmware integrity gate (task 8.4, Req 7.6/7.7/7.8): verify the firmware
     // image SHA-256 equals the hash pinned for the selected profile before any
     // DSP/HDA write. On mismatch it sets the failure state and returns false so
     // the caller refuses to boot the DSP. `pinnedSha256` is a 64-char hex string.
@@ -233,7 +219,6 @@ private:
                                  const char *profile);
     // Result of the last verifyFirmwareIntegrity() call (InterfaceInfo::FwIntegrity:
     // kFwUnchecked / kFwVerified / kFwRejected), surfaced to the HAL via
-    // capabilityBits() as kTGLDmicCapFirmwareOk / kTGLDmicCapFirmwareFail (Req 7.6/7.7).
     uint32_t fwIntegrityState {0};
     InterfaceInfo::Inputs interfaceInputs() const;   // member state -> InterfaceInfo (Capture.cpp)
     bool bootDsp();
@@ -273,7 +258,6 @@ private:
     bool setupDone {false}, triggered {false};
     uint32_t startCount {0};
     uint64_t generation {0};
-    // Open user clients (task 13.2, Req 8.11, 12.5). When the last one closes
     // with no client started and no DMA quarantined, the capture ring and the
     // session buffers are released (Lifecycle::releaseBuffersOnClose), so no
     // DMA buffer outlives the final stop and close.
@@ -288,7 +272,6 @@ private:
     static IOReturn gatedStop(OSObject *o, void *, void *, void *, void *);
     static IOReturn gatedEnsureBuffers(OSObject *o, void *, void *, void *, void *);
     static IOReturn gatedShutdown(OSObject *o, void *, void *, void *, void *);
-    // System sleep (task 10.3, Req 9.6/9.7): run from setPowerState(0) when the
     // power held by TGLDmic is taken away. Rules in SleepWake.hpp.
     static IOReturn gatedSleep(OSObject *o, void *, void *, void *, void *);
     Lifecycle::GateIn lifecycleGate() const;   // start-gate inputs (also select the SleepWake::Mode)

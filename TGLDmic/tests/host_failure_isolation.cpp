@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2026, TGLDmic contributors.
 // Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
-// Host test for failure isolation (task 10.4, Requirements 9.8, 9.9, 12.3).
 //
 // A fake register model of the shared HDA controller (BAR0, PCI config, ADSPCS)
 // stands in for the hardware, with GCAP 0x9701 (capture SD6 tag 7, loader SD15
@@ -55,7 +54,6 @@ constexpr uint32_t kEm2 = 0x1030;
 constexpr uint32_t kSd6 = 0x80 + 0x20 * kCap, kSd15 = 0x80 + 0x20 * kLdr;
 constexpr uint32_t kFwBytes = 525056 - 768;
 // Acer IPC3 script sizes (setup 20, start 1, stop 2, teardown 8) stand in for
-// the MSI script, which is pending (task 13.3).
 constexpr uint32_t kSetupMsgs = 20, kStartMsgs = 1, kStopMsgs = 2, kTeardownMsgs = 8;
 constexpr uint32_t CPA0 = 1u << 24, SPA0 = 1u << 16, CSTALL0 = 1u << 8, CRST0 = 1u;
 static_assert(HdaAccess::captureIndex(kGcap) == kCap && HdaAccess::loaderIndex(kGcap) == kLdr &&
@@ -725,7 +723,6 @@ void testPreService() {
     assert(Lifecycle::clientStart(none, observer, clients).gate == Gate::Unsupported && none.calls == 0);
     const Lifecycle::GateIn pending {true, true, false, true, false, false, true, true};    // MSI service, no IPC3 script
     assert(Lifecycle::clientStart(none, pending, clients).gate == Gate::PendingIpc3 && none.calls == 0);
-    // Task 8.5: the shipped MSI profile carries its script, so its service
     // passes the gate (and then runs the bring-up tested below).
     static_assert(MsiDmic::ipc3ScriptAvailable, "shipped MSI profile carries the IPC3 script");
     const Lifecycle::GateIn shipped {true, true, false, true, MsiDmic::ipc3ScriptAvailable, false, true, true};
@@ -741,7 +738,6 @@ void testPreService() {
     assert(!s.failed && !s.latched && s.attempts == 0 && !FailureIsolation::failedBit(s, false));
 }
 
-// Requirement 9.9: while DMIC capture runs, AppleHDA plays and records on its
 // own descriptors; the driver's writes never leave the DMIC-safe set, and
 // AppleHDA's registers stay exactly as AppleHDA sets them.
 void testAnalogStaysEnabled() {
@@ -781,7 +777,6 @@ void testAnalogStaysEnabled() {
 void testBoundsAndStatus() {
     using namespace FailureIsolation;
     static_assert(startFitsBudget(kSetupMsgs, kStartMsgs, kStopMsgs, kTeardownMsgs), "Acer-size start bound");
-    // The MSI script from the task 8.5 trace has the same message counts.
     constexpr uint32_t msiSetup = sizeof(MsiDmic::setup) / sizeof(MsiDmic::setup[0]),
                        msiStart = sizeof(MsiDmic::start) / sizeof(MsiDmic::start[0]),
                        msiStop = sizeof(MsiDmic::stop) / sizeof(MsiDmic::stop[0]),

@@ -1,39 +1,9 @@
-//
-//  Listener.swift
-//  MSIJackAgent
-//
-//  Event trigger WITHOUT polling (Req 5.1, 5.12), reworked for Option A.
-//
-//  Layout 200 (AppleALC fork eb0697d) publishes one AppleHDA output device with
-//  the speaker path ('ispk') and the headphone path ('hdpn'). AppleHDA flips its
-//  kAudioDevicePropertyDataSource (output scope) on node 0x21 presence. This
-//  class listens on THAT device, wherever the default output currently is
-//  (Bluetooth, USB, ...). The old version listened on the default output, so it
-//  missed every jack event while an external device was the default
-//  (evidence/native-routing-assessment.md, Q2 benefit 1).
-//
-//  - The device is found by identity (JackAgentCore.resolveCombinedOutput: UID
-//    prefix, else built-in transport + ispk/hdpn), never by device-list index.
-//  - kAudioDevicePropertyJackIsConnected is also registered when the device
-//    reports it (absent on this machine under Layout_41; unknown for layout 200).
-//  - The device is re-resolved and re-registered on kAudioHardwarePropertyDevices
-//    and kAudioHardwarePropertyServiceRestarted (coreaudiod restart).
-//
-//  Every listener goes through JackAgentCore.ListenerRegistry (task 13.2),
-//  which keeps the identical block AudioObjectRemovePropertyListenerBlock
-//  needs, replaces instead of stacking a re-registration, and removes all of
-//  them in stop().
-//
-//  The CoreAudio-DataSource trigger is the MicFix model
-//  (upstream/MicFix/Sources/MicFix/Listener.swift); attribution in ../../NOTICE.
-//
-//  Validates: Requirements 5.1, 5.12, 12.5 (listener cleanup).
-//
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
 
 import Foundation
 import CoreAudio
 import AudioServiceCore
-
 enum JackEventSource: String {
     case dataSource
     case jackIsConnected
@@ -96,7 +66,6 @@ final class Listener {
         Log.shared.event("jack watcher started (combined-output DataSource trigger, no polling)")
     }
 
-    /// Release every listener this class added (Req 12.5).
     func stop() {
         listeners.removeAll()
         device = 0

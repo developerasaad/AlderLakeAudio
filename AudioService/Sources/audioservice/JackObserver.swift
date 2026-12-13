@@ -1,55 +1,10 @@
-//
-//  Agent.swift
-//  MSIJackAgent
-//
-//  The observational Jack_Event_Path (task 6.6, observational rework; owner
-//  direction). The agent writes NO codec state: no vendor COEF, no COEFEX, no
-//  pin control, no SET verb of any kind. AppleHDA owns codec state, speaker
-//  muting and output switching. The agent only reads pin sense and publishes
-//  Jack_State for the routing coordinator (input-only).
-//
-//  Flow: verb client open (bounded retry) -> MSI gate -> listeners ->
-//  boot trigger; then every trigger (combined-output DataSource or
-//  JackIsConnected change, device re-registration, wake) runs:
-//
-//    settle 300 ms (a new trigger restarts it, so a burst coalesces)
-//    read GET_PIN_SENSE 0x21 and 0x19
-//    pin-sense policy only: if 0x21 present and 0x19 absent, re-read 0x19
-//      once after 700 ms
-//    classifyObservational(policy:) (JackAgentCore/Observational.swift)
-//    debounce, publish on a transition (run mode only)
-//
-//  Plug policy (`--plug-policy`, default any-plug-headset, owner decision):
-//  any-plug-headset makes 0x21 alone decide (present -> Headset), logs the
-//  0x19 value as evidence, and takes no re-check, so a transition is decided
-//  300 ms after the last trigger. pin-sense is the 0x21/0x19 rule.
-//
-//  At most 3 reads and 1000 ms after the last trigger. No polling: nothing
-//  runs without a trigger. A failed 0x21 read (or, under pin-sense, a failed
-//  0x19 read that decides) gives Unknown and one logged failure. The
-//  data-source value is logged as a cross-check and never decides the state.
-//
-//  Modes:
-//    run      the LaunchAgent: publishes each transition (Darwin notification
-//             com.msi.jackagent.jackstate + state.json, unchanged schema).
-//    observe  foreground verification: prints every trigger, the raw 0x21 and
-//             0x19 sense values, the data source and the resulting Jack_State,
-//             and publishes NOTHING (no Publisher is created).
-//
-//  Bounds (numbers in JackAgentCore.LifecycleTiming / ObservationalTiming):
-//    * verb client open: 6 attempts at 0, 0.5, 1, 2, 4, 8 s after start; then
-//      a reported failure state and a clean exit that launchd does not restart;
-//    * wake: the trigger fires 1 s after the wake notification; a sleep before
-//      then cancels it.
-//
-//  Validates: Requirements 5.1, 5.3, 5.7, 5.8, 5.10, 5.11, 5.12, 4.10, 7.1,
-//  12.1, 12.2, 12.3, 12.4, 12.6.
-//
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
 
 import Foundation
 import AudioServiceCore
 
-/// What started a classification.
+/// Observes jack state with bounded read-only verb queries.
 enum Trigger: String {
     case boot, dataSource, jackIsConnected, deviceReappeared, wake
 }
@@ -60,7 +15,7 @@ final class JackObserver {
     private let verbs = VerbClient()
     private let listener = Listener()
     private let power = PowerNotifier()
-    private let debouncer = Debouncer()   // same-state coalescing (Req 5.10)
+    private let debouncer = Debouncer()   // Coalesces repeated physical-state events.
 
     /// Called once when the agent reaches a fatal, reported failure state
     /// (verb client unavailable by its deadline, identity unreadable, MSI
@@ -94,7 +49,6 @@ final class JackObserver {
 
     private enum Level { case info, event, error }
 
-    /// run: the rate-limited unified log (Req 12.4). observe: stdout.
     private func say(_ level: Level, _ message: String) {
         switch level {
         case .info: Log.shared.info(message)
@@ -103,7 +57,6 @@ final class JackObserver {
         }
     }
 
-    // MARK: - Start: bounded verb-client open (Req 12.1, 12.3)
 
     func start() {
         say(.event, "AudioService jack observer started (read-only: GET " +
@@ -156,7 +109,6 @@ final class JackObserver {
     // MARK: - Activation after the verb client is open
 
     private func activate() {
-        // MSI hardware gate (Req 4.10, 7.1): no verb, not even a GET, unless
         // the exact MSI identity is read.
         guard let id = Identity.read(fromProvider: verbs.providerService) else {
             fatal("identityUnreadable", "could not read hardware identity; refusing to run (no verb sent)")
@@ -181,7 +133,7 @@ final class JackObserver {
         listener.onReregistered = { [weak self] in self?.trigger(.deviceReappeared) }
         listener.start()
 
-        trigger(.boot)   // boot/login (Req 5.7)
+        trigger(.boot)
 
         power.onWake = { [weak self] in
             self?.onWake?()
@@ -191,7 +143,6 @@ final class JackObserver {
         power.start()
     }
 
-    /// Release everything the agent holds (Req 12.5): pending reads, every
     /// CoreAudio listener, the power notification, the verb client.
     /// Idempotent.
     func stop() {
@@ -319,7 +270,7 @@ final class JackObserver {
             say(.info, "note: 0x19 senses present while 0x21 is absent; Jack_State Unplugged follows 0x21")
         }
 
-        guard transition != nil else { return }   // coalesced same state (Req 5.10)
+        guard transition != nil else { return }
         onJackState?(r.state)
     }
 

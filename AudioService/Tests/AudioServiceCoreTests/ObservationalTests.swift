@@ -1,13 +1,6 @@
-//
-//  ObservationalTests.swift
-//  JackAgentCoreTests
-//
-//  The read-only classification table, the single bounded 0x19 re-check and
-//  failed reads (Observational.swift). Mirrors
-//  tools/tests/test_classifier_observational.py.
-//
-//  Validates: Requirements 5.1, 5.3, 10.2, 12.6.
-//
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
+
 import XCTest
 @testable import AudioServiceCore
 
@@ -105,7 +98,7 @@ final class ObservationalTests: XCTestCase {
         XCTAssertLessThanOrEqual(ObservationalTiming.settleMs + ObservationalTiming.micRecheckDelayMs,
                                  ObservationalTiming.maxElapsedMs)
         XCTAssertEqual(ObservationalTiming.settleMs, DEBOUNCE_WINDOW_MS)
-        XCTAssertLessThanOrEqual(ObservationalTiming.maxReads, 5)     // Req 5.3
+        XCTAssertLessThanOrEqual(ObservationalTiming.maxReads, 5)
     }
 
     func testPayloadHeadsetTypeMapping() {

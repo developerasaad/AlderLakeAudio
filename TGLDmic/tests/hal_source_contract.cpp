@@ -1,14 +1,10 @@
 // Test actual HAL callbacks without hardware. Does not test coreaudiod synthesis or Siri.
-// Task 9.3: a version mismatch or missing interface property withdraws/blocks the device and is
 // recorded once per service; a new service is evaluated afresh.
-// Task 9.2: input volume/mute (range, scalar/dB mapping, NaN refusal, effective IO gain, host-storage
 // persistence across a simulated coreaudiod restart) and the zero-time-stamp period (one ring).
-// Task 9.1: the device exists only after applyPublication accepts a capture-ready reply; its
 // UID, transport, scope and stream formats come from that reply. Build (CoreAudio SDK):
 //   c++ -std=c++17 -Wall -Wextra -Werror -Wno-unused-parameter -Ikext/TGLDmic tests/hal_source_contract.cpp
 //       -framework CoreAudio -framework CoreFoundation -framework IOKit -o /tmp/hal_source_contract
 #include "../hal/TGLDmicDriver.cpp"
-#include "InterfaceInfo.hpp"   // the MSI caps the shipped kext reports (task 8.5)
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -35,7 +31,6 @@ static CFStringRef uidOfDevice() {
     assert(GetPropertyDataImpl(gDriverRef, kObjectID_Device, 0, &a, 0, nullptr, sizeof(s), &used, &s) == 0);
     return s;
 }
-// --- Task 9.2: volume/mute controls, persistence, zero-time-stamp period -------------
 // A host with in-memory storage stands in for coreaudiod's per-plug-in storage, so a
 // "coreaudiod restart" is: reset the control state, then restoreControls() (Initialize).
 static CFMutableDictionaryRef gStore = nullptr;
@@ -170,7 +165,6 @@ static void checkTask92() {
     CFRelease(gStore); gStore = nullptr;
 }
 
-// --- Task 9.3: interface-version guard -------------------------------------------------
 // applyDecision / applyPublication with a service ID: a terminal refusal withdraws the device,
 // is recorded once in gGuard, and the next probe of that service is a Skip (no open). A new
 // service ID is evaluated afresh. Logging itself goes to os_log and is not captured here; the
@@ -191,7 +185,6 @@ static void checkTask93() {
     // Missing registry property (probeService's Refuse step): no device, recorded once.
     assert(applyDecision({Publish::NoInterfaceVersion, EnhancedAudio::InfoStatus::Ok}, nullptr, 0, bareSvc) ==
            Publish::NoInterfaceVersion && deviceCount() == 0 && gGuard.refused(bareSvc) == Refusal::NoInterfaceVersion);
-    // Task 10.4: this HAL is interface v3; a v2 kext (the task 9.4 pair) is refused by registry and by getInfo.
     static_assert(kTGLDmicInterfaceVersion == 3, "HAL compiled for interface version 3");
     const uint64_t v2Svc = 0x930004;
     assert(!EnhancedAudio::checkRegistry(true, 2).open);
@@ -221,7 +214,7 @@ int main() {
     reply(kTGLDmicProfileMsi, kTGLDmicCapPendingIpc3, 2, kTGLDmicStateService | kTGLDmicStatePending, info);
     assert(applyPublication(Publish::Yes, info, kTGLDmicInfoCount) == Publish::PendingIpc3 && deviceCount() == 0);
     // The shipped MSI service before its firmware check: not capture-ready, no device.
-    static_assert(MsiDmic::ipc3ScriptAvailable, "shipped MSI profile carries the IPC3 script (task 8.5)");
+    static_assert(MsiDmic::ipc3ScriptAvailable, "shipped MSI profile carries the IPC3 script");
     using InterfaceInfo::Family;
     const InterfaceInfo::Inputs msiUnchecked {Family::AlderLake, true, MsiDmic::ipc3ScriptAvailable, false, false, InterfaceInfo::kFwUnchecked};
     const InterfaceInfo::Inputs msiShipped   {Family::AlderLake, true, MsiDmic::ipc3ScriptAvailable, false, false, InterfaceInfo::kFwVerified};

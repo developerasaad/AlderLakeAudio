@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026, TGLDmic contributors.
 # Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
-"""Host test for the firmware integrity gate (task 8.4, Req 7.6/7.7/7.8):
+"""Host test for the firmware integrity gate:
 
 1. Compiles tests/host_sha256.cpp (the kext's embedded Sha256.hpp) with the CLT
    compiler and runs the FIPS 180-4 known-answer self-check.
@@ -20,7 +20,7 @@ import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-WORKSPACE = ROOT.parents[1]            # .../Audio (fork is forks/TGLDmic)
+WORKSPACE = ROOT.parents[1]            # repository root
 PINNED_SHA = "294e5a51b1d3fc4ceda57780927c2a2ec95bb5d23477f879a9fb648c6c01cb30"
 PINNED_SIZE = 525056
 

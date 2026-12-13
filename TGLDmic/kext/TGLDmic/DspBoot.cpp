@@ -29,7 +29,6 @@ constexpr uint32_t PCI_CGCTL = 0x48, PCI_CGCTL_ADSPDCGE = 1u << 1;
 constexpr uint32_t PCI_DEVC  = 0x78; constexpr uint16_t PCI_DEVC_NSNPEN = 1u << 11;
 constexpr uint32_t HDA_EM2 = 0x1030, EM2_L1SEN = 1u << 13;
 constexpr uint32_t SD_CTL_INT_MASK = 0x1C;                           // IOCE | FEIE | DEIE
-// Moved to FailureIsolation.hpp (task 10.4) with the descriptor sequences; values unchanged.
 static_assert(FailureIsolation::kSdSts == 0x03 && FailureIsolation::kSdStsMask == 0x1C &&
               FailureIsolation::kLoaderFormat == 0x40, "stream STS / loader format constants");
 constexpr uint32_t ROM_IPC_CONTROL = 0x01000000, ROM_IPC_PURGE_FW = 0x00004000;
@@ -53,7 +52,6 @@ static_assert(PCI_PGCTL == HdaAccess::kPciPgctl && PCI_PGCTL_ADSPPGD == HdaAcces
               VS_D0I3C == HdaAccess::kD0i3c, "DspBoot register constants must match HdaAccess.hpp");
 }
 
-// Task 8.6 hardware fix: a fully scattered firmware buffer (one segment per
 // page) still fits one BDL. sof-adl.ri payload: 525056 - 768 = 524288 bytes =
 // 128 pages; every shipped image (sof-tgl 525056, sof-cml 557824) is under 1 MiB.
 static_assert(DmaSg::worstEntries(525056u - 768u, 0) == 128, "sof-adl.ri payload is 128 pages");
@@ -91,7 +89,6 @@ bool TGLDmic::pollDsp(uint32_t off, uint32_t mask, uint32_t want, uint32_t timeo
 
 void TGLDmic::gating(bool enable) {
     // Register sequence: FailureIsolation::gatingOff / gatingRestore (host-tested).
-    // Task 10.2 (audit K11), all profiles: the restore puts back only the one
     // bit this driver changed in each register, from a fresh read, so a change
     // the HDA driver made to any other bit during the session is kept. A
     // register that reads all-ones (function gone) is skipped.
@@ -113,7 +110,6 @@ void TGLDmic::gating(bool enable) {
 // tgldmicsnoop=0: never touch DEVC; =2: set it and leave it set.
 void TGLDmic::setNoSnoop(bool on) {
     if (accessPolicy() != HdaAccess::Policy::Shared) {
-        // MSI profile (task 10.2, audit K12): DEVC NSNPEN switches the snoop
         // policy of the whole controller, including AppleHDA's playback DMA, so
         // it is never written here (tgldmicsnoop is ignored). bootDsp refuses
         // before any write if the HDA driver left the bit clear.
@@ -153,7 +149,6 @@ void TGLDmic::snapshotRegs() {
 bool TGLDmic::streamStopReset(uint32_t sd) {
     // FailureIsolation::stopReset: RUN off (300 us, then the 20 ms stalled-DMA
     // drain), STS cleared, SRST pulse (2 x 300 us). Poll bounds are the
-    // Lifecycle stop-budget constants (Req 8.3).
     HdaRegs r = regs();
     if (FailureIsolation::stopReset(r, sd)) return true;
     LOG("stream @0x%x: stop/reset failed (CTL 0x%08x)", sd, r32(sd));
@@ -162,7 +157,6 @@ bool TGLDmic::streamStopReset(uint32_t sd) {
 
 bool TGLDmic::prepareLoaderStream(uint32_t idx, uint32_t tag, size_t fwBytes, uint32_t bdlEntries) {
     uint32_t sd = sdOffset(idx);
-    // The BDL (DmaSg::build in bootDsp, task 8.6 hardware fix) is already in
     // bdlBuf: one entry per contiguous run of the scatter-gather firmware
     // buffer, 2..256 entries (two halves when the buffer is one run, as the
     // base), no IOC. The engine reads it only after RUN.
@@ -252,7 +246,6 @@ bool TGLDmic::coreRun() {
 void TGLDmic::corePowerDown() {
     if (!dsp) return;
     if (!controllerReachable()) {
-        // Task 10.4: no BAR4 write to a function that is not in D0 or not
         // decoding memory; the DSP loses power with the controller anyway.
         LOG("boot: DSP power-down skipped: controller not in D0 or not decoding memory");
         setNoSnoop(false);
@@ -269,15 +262,12 @@ void TGLDmic::corePowerDown() {
     setNoSnoop(false);                  // DSP off: give the HDA driver its DEVC back
 }
 
-// Firmware integrity check (task 8.4, Requirements 7.6/7.7/7.8).
 // Verifies that the firmware image actually used (the full `size` bytes, before
 // the extended-manifest skip) has a SHA-256 equal to the hash pinned for the
 // selected hardware profile. IOKit has no libcrypto, so the digest is computed
 // with the embedded Sha256 routine over the in-kernel image bytes.
-//   * match    -> returns true; the caller loads the image UNMODIFIED (Req 7.8).
 //   * mismatch -> logs expected-vs-actual (hash and, if wrong, size), sets the
 //                 failure state via fail(), and returns false so the caller
-//                 refuses to boot the DSP and performs NO DSP/HDA write (Req 7.7).
 // The pinned hash/size come from the matched profile (e.g. MsiDmic::firmwareSha256),
 // never a global constant, so each profile gates on its own firmware identity.
 bool TGLDmic::verifyFirmwareIntegrity(const unsigned char *fw, size_t size,
@@ -314,7 +304,6 @@ bool TGLDmic::verifyFirmwareIntegrity(const unsigned char *fw, size_t size,
     return true;
 }
 
-// FailureIsolation::unwind adapter for the end of bootDsp (task 10.4).
 struct TGLDmic::BootOps {
     TGLDmic *self;
     uint32_t idx;
@@ -348,7 +337,6 @@ bool TGLDmic::bootDsp() {
     // Only an explicitly authorized, exact PCI candidate may attempt the ADL ROM
     // test: the Acer boot profile (adlBootOnly) or the opted-in MSI capture
     // service (msiService). The MSI boot is on-demand only: it is reached from
-    // gatedStart after the IPC3-script guard passes (task 8.6), and refused here
     // too while the script is pending, before any DSP/HDA/firmware access.
     if (loaderQuarantined) { fail("loader or DSP quarantined by an earlier failure; reboot required", 0); return false; }
     if ((adl && !adlBootOnly && !msiService) || platformFamily == kPlatformUnknown) {
@@ -356,7 +344,7 @@ bool TGLDmic::bootDsp() {
         return false;
     }
     if (msiService && !Lifecycle::msiStartAllowed(MsiDmic::ipc3ScriptAvailable)) {
-        fail("MSI IPC3 script pending (task 13.3)", 0);
+        fail("MSI IPC3 script pending", 0);
         return false;
     }
     lastBootFailed = bootState == 2;   // a failed boot stays at 2 until the next attempt
@@ -366,8 +354,6 @@ bool TGLDmic::bootDsp() {
     if (!ready || !memoryDecoded() || !inD0()) { fail("controller not ready", 0); return false; }
     if (!ppOffset || !numOut || numIn + numOut > 30) { fail("invalid PP or stream count", numOut); return false; }
     if (msiService) {
-        // Task 10.2 MSI preconditions, all checked by reads before any DSP,
-        // HDA or PCI write (Requirements 9.1-9.4).
         if (guardRejects) { fail("MSI: access guard refused a write earlier", guardRejects); return false; }
         // K12: the DSP ROM needs DEVC.NSNPEN = 1. DEVC is controller-wide and
         // the HDA driver's, so the MSI profile never sets it; it refuses instead.
@@ -438,7 +424,6 @@ bool TGLDmic::bootDsp() {
     size_t fwBytes = fwTotalSize - skip;
     LOG("boot: %s, %u bytes total, payload %zu bytes after %zu-byte ext manifest", fwName, fwTotalSize, fwBytes, skip);
 
-    // Firmware integrity (Req 7.6/7.7/7.8): before any DMA copy, DSP or HDA
     // write, verify the whole firmware image SHA-256 equals the hash pinned for
     // the selected profile. The MSI profile keys the check off its own pinned
     // hash/size (MsiDmic::firmwareSha256 / firmwareBytes), not a global constant.
@@ -457,7 +442,6 @@ bool TGLDmic::bootDsp() {
         // No ownership API for shared HDA: reject descriptors with a tag, RUN, reset, PROCEN or prior RUN.
         bool found = false;
         if (msiService) {
-            // MSI (task 10.2, audit K5): the one allowed loader descriptor, never a lower one.
             const HdaAccess::Selection sel = msiSelect(true);
             if (sel.ok()) { idx = sel.index; tag = sel.tag; found = true; }
         } else {
@@ -480,12 +464,10 @@ bool TGLDmic::bootDsp() {
         fail("spare output stream in use by the HDA driver", idx); return false;
     }
 
-    // Task 8.6 hardware fix: the firmware buffer is scatter-gather below 4 GB
     // (DmaBuffer.hpp, DmaSg.hpp; Linux hda_cl_prepare uses SNDRV_DMA_TYPE_DEV_SG).
     // The base allocated it physically contiguous and, after some uptime, every
     // on-demand start failed here (kmem_alloc_contig found no 128-page run below
     // 4 GB). Each boot allocates it again and bootDsp frees it at the end, as
-    // before, so no DMA buffer outlives the session (Req 8.11). The BDL is built
     // and checked here, before any DSP, HDA or PCI write: a refusal writes nothing.
     if (!clBuf.alloc(pci, fwBytes, DmaSg::kMaxSegments) || !bdlBuf.alloc(pci, DmaSg::kBdlBytes)) {
         const uint32_t which = clBuf.mem ? 1u : 0u;   // 0: firmware buffer, 1: BDL page
@@ -551,13 +533,11 @@ bool TGLDmic::bootDsp() {
             pci->configRead16(kIOPCIConfigCommand), r32(HDA::INTCTL), r32(sd), r32(sd + HDA::SD_CBL),
             r16(sd + HDA::SD_LVI), r16(sd + HDA::SD_FMT), r32(sd + HDA::SD_BDPU), r32(sd + HDA::SD_BDPL));
         // Acer/legacy: same bits Linux sets (RUN + IOCE/FEIE/DEIE); INTCTL stays untouched.
-        // MSI (task 10.2, audit K4): RUN only, interrupt enables off, as the capture path does,
         // so a loader FIFO/descriptor error can never raise a stream interrupt on AppleHDA's MSI.
         w32(sd, r32(sd) | HDA::SD_CTL_RUN | (msiService ? 0u : SD_CTL_INT_MASK));
         // Trace FSR state/module/halted changes until FW_ENTERED, HALTED or 3 s. The wait field toggles
         // (wait 5 = DMA buffer full) every ~32 KB during the load: count those, don't log them.
         uint32_t lastFsr = d32(DSP::ROM_STATUS), t = 0, waitToggles = 0;
-        // Task 13.2 (Req 12.4): every on-demand start boots the DSP again, and
         // these lines carry timings, so the rate limit would not catch them.
         // The per-change trace runs on the first boot since load and after a
         // failed boot; other boots log the trace-end summary only.
@@ -610,13 +590,11 @@ bool TGLDmic::bootDsp() {
             if (abi != wantAbi) { fail("FW_READY ABI mismatch", abi); break; }
         }
         if (msg != DSP::FW_READY || (adl && (hdr0 < 68 || hdr0 > 4096 || hdr1 != DSP::FW_READY))) { fail("unexpected first DSP message", msg); break; }
-        // Task 10.4: a write the MSI guard dropped during this boot means the
         // sequence did not run as written. Refuse; the latch holds until reboot.
         if (msiService && guardRejects != rejectsAtEntry) { fail("MSI: access guard refused a write during the boot", guardRejects); break; }
         ok = true;
     } while (false);
 
-    // Task 10.4: one teardown for success and failure (FailureIsolation::unwind).
     // 1. The loader descriptor is always released. If its DMA does not stop,
     //    it is quarantined until reboot with its programming and its memory
     //    (never unmap buffers the device may still DMA into), and the boot fails.

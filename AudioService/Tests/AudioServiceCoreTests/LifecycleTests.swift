@@ -1,13 +1,6 @@
-//
-//  LifecycleTests.swift
-//  JackAgentCoreTests
-//
-//  The jack agent's boot, login and wake bounds (task 13.1, revised for the
-//  observational agent), and the pin-sense decoding (bit 31 must read as
-//  present, AppleALC's error value as unknown).
-//
-//  Validates: Requirements 12.1, 12.2, 12.3, 5.3.
-//
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
+
 import XCTest
 @testable import AudioServiceCore
 

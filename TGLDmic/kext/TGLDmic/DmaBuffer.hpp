@@ -12,7 +12,6 @@
 // table packs 20-bit page numbers), addressed by IOVA so it works with VT-d on
 // or off, and described as a list of bus segments (DmaSg::List).
 //
-// Task 8.6 hardware fix: the buffer is NOT physically contiguous. The base
 // asked for kIOMemoryPhysicallyContiguous, which XNU serves with
 // kmem_alloc_contig below 4 GB; on the MSI (no IOMMU, DisableIoMapper) a
 // 128-page request failed after some uptime ("vm_page_find_contiguous(num=128,

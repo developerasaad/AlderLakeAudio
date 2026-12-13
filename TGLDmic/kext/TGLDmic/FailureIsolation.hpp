@@ -2,7 +2,6 @@
 // Copyright (c) 2026, TGLDmic contributors.
 // Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
 // Pure, hardware-free failure isolation for every TGLDmic profile (legacy
-// TGL/CML, Acer A515-57, MSI Modern 14 C12MO). Task 10.4, Requirements 9.8,
 // 9.9, 12.3.
 //
 // What this header fixes in place, so that a failed DMIC bring-up leaves the
@@ -93,7 +92,6 @@ template <class R> void program(R &r, uint32_t sd, uint32_t tag, uint32_t cbl, u
 }
 
 // DSP code loader (hda_cl_stream_prepare): decouple, stop/reset, program the
-// loader BDL at `bdl` (lvi = entries - 1; task 8.6 hardware fix: the firmware
 // buffer is scatter-gather, DmaSg::build, 2..256 entries), then SPIB enable
 // with the full size. Same register order and registers as the base. False if
 // the stop/reset failed (the claim stays active, so the caller's release
@@ -243,7 +241,6 @@ template <class Ops> Unwound unwind(Ops &ops, const Held &h) {
     return u;
 }
 
-// ---- Terminal state (Requirement 12.3) ----------------------------------------
 // One explicit client start is one attempt: no step retries on its own beyond
 // the fixed fallbacks of the base (one core-0-only power-up, one drain poll),
 // nothing restarts a failed bring-up from a timer, and every wait is bounded

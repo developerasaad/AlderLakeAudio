@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2026, TGLDmic contributors.
 // Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
-// Host check for the DMIC_HAL interface-version guard and log limits (task 9.3,
-// Requirements 8.10, 12.4). Drives hal/VersionGuard.hpp with simulated TGLDmic
 // services (registry entry ID, "TGLDmicInterface" property, getInfo reply built
 // from the kext's InterfaceInfo.hpp) and a simulated clock. No IOKit or CoreAudio:
 //   c++ -std=c++17 -Wall -Wextra -Werror -Ikext/TGLDmic tests/host_version_guard.cpp -o /tmp/host_version_guard
@@ -69,15 +67,12 @@ static Publish probe(Hal &h, const Service &s) {
 
 int main() {
     // msiPending: a profile without an IPC3 script. msiCap / msiBadFw: the
-    // shipped MSI profile (task 8.5 script built in) after the firmware check.
-    static_assert(MsiDmic::ipc3ScriptAvailable, "shipped MSI profile carries the IPC3 script (task 8.5)");
+    static_assert(MsiDmic::ipc3ScriptAvailable, "shipped MSI profile carries the IPC3 script");
     const Inputs msiPending {Family::AlderLake, true, false, false, false, InterfaceInfo::kFwVerified};
     const Inputs msiCap     {Family::AlderLake, true, MsiDmic::ipc3ScriptAvailable, false, false, InterfaceInfo::kFwVerified};
     const Inputs msiBadFw   {Family::AlderLake, true, MsiDmic::ipc3ScriptAvailable, false, false, InterfaceInfo::kFwRejected};
     const Inputs acer       {Family::AlderLake, false, false, true, true,  InterfaceInfo::kFwUnchecked};
     const Inputs adlObs     {Family::AlderLake, false, false, false, false, InterfaceInfo::kFwUnchecked};
-    // Task 10.4 added kTGLDmicStateFailed: interface version 3. A v2 kext or
-    // HAL (the task 9.4 build) is a mixed install and is refused below.
     static_assert(kTGLDmicInterfaceVersion == 3, "HAL guard expects interface version 3");
     const uint64_t v = kTGLDmicInterfaceVersion;
 
@@ -240,7 +235,6 @@ int main() {
         }
     }
 
-    // --- rate limit (Requirement 12.4): one line per key per 60 s, simulated clock ----
     {
         constexpr uint64_t s = 1000000000ull;
         LogLimiter<4> lim;

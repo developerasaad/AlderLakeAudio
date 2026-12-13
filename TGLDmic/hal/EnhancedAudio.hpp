@@ -14,12 +14,10 @@ constexpr bool readableWindow(uint64_t start, uint64_t count, uint64_t produced,
            produced-start <= capacity-guard;
 }
 
-// --- Driver interface check (task 8.7, Requirement 8.10) ---------------------
 // HAL-side reader of the driver's interface version and getInfo reply. Indexes
 // the reply only through the kTGLDmicInfo* names in TGLDmicShared.h and compares
 // against the kTGLDmicInterfaceVersion this HAL was compiled with. A matching
 // version is compatible for every profile (Acer, MSI, legacy). VersionMismatch
-// is a terminal refusal (task 9.3, hal/VersionGuard.hpp): no device, logged once
 // per driver service.
 enum class InfoStatus { Ok, VersionMismatch, BadCount, NotService, BadRate, BadGeometry };
 constexpr bool versionCompatible(uint64_t driverVersion) {
@@ -43,13 +41,11 @@ constexpr InfoStatus checkInfo(const uint64_t *info, uint32_t count) {
          : InfoStatus::Ok;
 }
 
-// --- Device publication and format (task 9.1, Requirements 8.2, 8.8, 8.9) -----
 // Pure parts of the CoreAudio device the HAL publishes: the device UID, the
 // stream format derived from the getInfo reply, and the publish decision taken
 // from the capability flags. TGLDmicDriver.cpp turns these into CoreAudio
 // properties; tests/host_publish.cpp checks them without CoreAudio.
 //
-// Device UID (Req 8.8): a fixed string per profile, never derived from an
 // IORegistry entry ID, a PID or the time, so it is the same on every boot and
 // after every wake. The profiles upstream shipped (legacy, Acer) keep the
 // upstream UID, so existing installs keep their CoreAudio settings and the
@@ -70,7 +66,6 @@ constexpr const char *deviceModelUID(uint64_t profile) {
          : profile == kTGLDmicProfileMsi ? kTGLDmicDeviceModelUIDMsi : nullptr;
 }
 
-// Stream format (Req 8.2). The device always has kDeviceChannels channels at the
 // rate the driver reports (48000 Hz; checkInfo rejects any other). The physical
 // sample format is the ring's: signed little-endian integer with
 // frameBytes * 8 / channels bits (S32_LE, 32 bits for every profile). Mic pair A
@@ -107,13 +102,11 @@ constexpr bool sameFormat(const DeviceFormat &a, const DeviceFormat &b) {
            a.ringFrames == b.ringFrames;
 }
 
-// Publish decision (Req 8.2, 8.9). The HAL publishes its one input device only
 // for a driver that can capture: a valid reply (checkInfo), a known profile and
 // the capture-ready flag, with neither pending-IPC3 nor a firmware-integrity
 // failure. Otherwise it publishes no device, so no client ever records silence
 // from a device that cannot capture. The first three reasons come from the
 // IOKit probe in TGLDmicDriver.cpp; publishDecision covers the reply.
-// NoInterfaceVersion (task 9.3): the service has no readable kTGLDmicInterfaceProperty
 // (for example a kext older than interface v2), so the HAL does not open it.
 enum class Publish {
     Yes, NoService, OpenFailed, InfoCallFailed,
@@ -140,7 +133,7 @@ constexpr const char *publishName(Publish p) {
          : p == Publish::InfoInvalid ? "getInfo reply rejected"
          : p == Publish::NoProfile ? "no capture profile"
          : p == Publish::FirmwareFailed ? "firmware integrity check failed"
-         : p == Publish::PendingIpc3 ? "capture pending the MSI IPC3 script (task 13.3)"
+         : p == Publish::PendingIpc3 ? "capture pending the MSI IPC3 script"
          : p == Publish::NotCaptureReady ? "driver not capture-ready"
          : p == Publish::NoInterfaceVersion ? "driver reports no interface version (" kTGLDmicInterfaceProperty
                                               " property missing or not a number)"
@@ -173,7 +166,6 @@ inline void stereoS32(const int32_t *f, uint32_t channels, int mode, double gain
     out[0] = saturate32(l * gain); out[1] = saturate32(r * gain);
 }
 
-// --- Input volume and mute (task 9.2, Requirements 8.5, 8.6) -------------------
 // The device's one input volume control (kAudioVolumeControlClassID) and mute
 // control (kAudioMuteControlClassID). Range and taper are upstream's: 0 to +36 dB,
 // default +12 dB, scalar linear in dB (scalar 0 = 0 dB = the DSP output
@@ -200,12 +192,9 @@ inline float restoredVolumeDb(bool present, float stored) {
     return present && finiteValue(stored) ? clampDb(stored) : kVolumeDefaultDB;
 }
 
-// DSP gain hook (Requirement 8.5). The MSI IPC3 topology has a gain (volume)
 // component, but its component id and the COMP_SET_VALUE word encoding come
-// from the live trace (task 13.3, docs/linux-ipc-capture.md), so the driver has
 // no gain method and reports no gain capability yet. Until it does,
 // kDspGainControl stays false and the HAL applies volume and mute itself
-// (Requirement 8.6). When the trace exists: add a capability bit and a set-gain
 // user-client method (an interface change, so kTGLDmicInterfaceVersion goes to
 // 3), derive dspGain from the getInfo caps, and send dspDb / dspMute from
 // TGLDmicDriver.cpp applyInputGain (SetPropertyData's thread, never the IO

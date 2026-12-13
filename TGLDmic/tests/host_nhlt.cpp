@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2026, TGLDmic contributors.
 // Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
-// Host test for NhltCheck.hpp (task 8.3 hardware fix): header validation, MSI
 // EP0 match and ACPI-before-registry selection, against the real MSI NHLT
 // captured on Linux and corrupted copies of it.
 //

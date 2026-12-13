@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2026, TGLDmic contributors.
 // Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
-// NHLT checks for the MSI hardware gate (task 8.3, Requirement 7.1). Pure:
 // no IOKit, no libc, no heap; used by TGLDmic.cpp and by tests/host_nhlt.cpp.
 //
 // Source selection: the kernel ACPI table (IOACPIPlatformDevice::

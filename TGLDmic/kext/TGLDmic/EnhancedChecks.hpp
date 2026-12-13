@@ -8,7 +8,6 @@ constexpr bool adlBootCandidate(uint32_t pci, uint32_t subsystem, uint32_t fwByt
     return optedIn && pci == 0x51c88086u && subsystem == 0x16161025u && fwBytes == 525056u;
 }
 
-// --- MSI Modern 14 C12MO gate (task 8.3, Requirement 7.1) -------------------
 // Sibling of adlBootCandidate; an MSI-only candidate, never a blanket allowlist
 // for every Alder Lake notebook. The CANONICAL reference predicate for the MSI
 // identity is tools/msi_gate.py (is_msi / is_msi_full); this C++ MUST agree
@@ -27,7 +26,6 @@ constexpr bool msiBootCandidate(uint32_t pci, uint32_t subsystem, uint32_t fwByt
     return optedIn && pci == 0x51c88086u && subsystem == 0x13FE1462u && fwBytes == 525056u;
 }
 
-// MSI NHLT EP0 (PDM/DMIC) identity match (Requirement 7.1: the ACPI NHLT must
 // contain a PDM capture endpoint matching the MSI EP0 identity). Field values
 // are the verified EP0 identity from evidence/ep0/ep0-summary.md. link type 2
 // is NHLT_LINK_DMIC (see tools/nhlt.py LinkType.PDM); direction 1 is capture.
@@ -53,7 +51,6 @@ constexpr bool msiProfileCandidate(uint32_t pci, uint32_t subsystem, uint32_t fw
            msiNhltEp0Match(nhltLinkType, nhltVendor, nhltDevice, nhltDirection, nhltChannels, nhltRate);
 }
 
-// One-profile rule (Requirement 7.3): at most one of {Acer, MSI} may match.
 // The two gates key on mutually exclusive subsystem words (0x16161025 vs
 // 0x13FE1462), so a single configRead32(0x2C) can satisfy at most one of them.
 // This predicate is therefore identically true; a host test static_asserts it

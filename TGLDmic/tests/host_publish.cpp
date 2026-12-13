@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2026, TGLDmic contributors.
 // Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
-// Host check for the HAL device publication (task 9.1, Requirements 8.2, 8.8, 8.9).
 // Covers the pure parts in hal/EnhancedAudio.hpp: the device UID per profile,
 // the device format derived from the getInfo fields, the publish decision from
 // the capability flags, and the S32 frame copy ReadInput uses. Replies are built
@@ -38,7 +37,6 @@ static void fillInfo(const Inputs &in, uint32_t stateBits, uint64_t out[kTGLDmic
 }
 static Publish decide(const uint64_t *info) { return publishDecision(info, kTGLDmicInfoCount).result; }
 int main() {
-    // --- UID (Req 8.8): fixed per profile ---------------------------------------
     assert(std::strcmp(deviceUID(kTGLDmicProfileLegacy), "TGLDmic_InternalMic_UID") == 0);
     assert(std::strcmp(deviceUID(kTGLDmicProfileAcer), "TGLDmic_InternalMic_UID") == 0);       // upstream UID kept
     assert(std::strcmp(deviceModelUID(kTGLDmicProfileAcer), "TGLDmic_InternalMic_ModelUID") == 0);
@@ -49,10 +47,9 @@ int main() {
     assert(std::strcmp(deviceUID(kTGLDmicProfileMsi), deviceUID(kTGLDmicProfileAcer)) != 0);
 
     // --- replies the kext sends --------------------------------------------------
-    // Shipped MSI profile (task 8.5: IPC3 script built in): before the firmware
     // check, after a match (the state a registered MSI service reports), after a
     // mismatch. noScript/noScriptOk: a profile without an IPC3 script.
-    static_assert(MsiDmic::ipc3ScriptAvailable, "shipped MSI profile carries the IPC3 script (task 8.5)");
+    static_assert(MsiDmic::ipc3ScriptAvailable, "shipped MSI profile carries the IPC3 script");
     const Inputs msiUnchecked {Family::AlderLake, true, MsiDmic::ipc3ScriptAvailable, false, false, InterfaceInfo::kFwUnchecked};
     const Inputs msiCap {Family::AlderLake, true,  MsiDmic::ipc3ScriptAvailable, false, false, InterfaceInfo::kFwVerified};
     const Inputs msiBad {Family::AlderLake, true,  MsiDmic::ipc3ScriptAvailable, false, false, InterfaceInfo::kFwRejected};
@@ -63,7 +60,6 @@ int main() {
     const Inputs adlObs {Family::AlderLake, false, false, false, false, InterfaceInfo::kFwUnchecked};
     uint64_t info[kTGLDmicInfoCount];
 
-    // --- format (Req 8.2): taken from the getInfo fields --------------------------
     fillInfo(msiCap, kTGLDmicStateService, info);
     DeviceFormat f = deviceFormat(info, kTGLDmicInfoCount);
     assert(f.valid && f.rate == 48000 && f.channels == 2 && f.bitsPerChannel == 32 && f.bytesPerFrame == 8);
@@ -89,7 +85,6 @@ int main() {
     assert(!deviceFormat(info, kTGLDmicInfoCount).valid);
     assert(!deviceFormat(nullptr, kTGLDmicInfoCount).valid && !deviceFormat(info, 6).valid);
 
-    // --- publish decision (Req 8.2, 8.9) -------------------------------------------
     fillInfo(msi, kTGLDmicStateService | kTGLDmicStatePending, info);
     assert(decide(info) == Publish::PendingIpc3);                           // no script: no device
     fillInfo(msiOk, kTGLDmicStateService | kTGLDmicStatePending, info);

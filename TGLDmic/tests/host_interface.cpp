@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2026, TGLDmic contributors.
 // Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
-// Host check for the kext<->HAL interface contract (task 8.7, Requirement 8.10).
 // Compiles the shared header, the kext's getInfo field derivation
 // (InterfaceInfo.hpp, the code TGLDmic::profileId / capabilityBits /
 // captureChannels / captureFrameBytes run) and the HAL-side reader
@@ -38,7 +37,6 @@ static void fillInfo(const Inputs &in, uint32_t stateBits, uint64_t out[kTGLDmic
 }
 
 int main() {
-    // --- one constant, version 3 (task 10.4 added kTGLDmicStateFailed) -------
     static_assert(kTGLDmicInterfaceVersion == 3, "MSI getInfo ABI is interface version 3");
     static_assert(versionCompatible(kTGLDmicInterfaceVersion), "HAL accepts its own version");
     static_assert(!versionCompatible(1) && !versionCompatible(2) && !versionCompatible(4) && !versionCompatible(0),
@@ -58,9 +56,8 @@ int main() {
                   kTGLDmicCapFirmwareOk == 4u && kTGLDmicCapFirmwareFail == 8u, "cap bits");
 
     // --- field values per profile -----------------------------------------------
-    // Shipped MSI profile (task 8.5: IPC3 script built in), before the firmware
     // check, after a match, after a mismatch.
-    static_assert(MsiDmic::ipc3ScriptAvailable, "shipped MSI profile carries the IPC3 script (task 8.5)");
+    static_assert(MsiDmic::ipc3ScriptAvailable, "shipped MSI profile carries the IPC3 script");
     const Inputs msi    {Family::AlderLake, true,  MsiDmic::ipc3ScriptAvailable, false, false, InterfaceInfo::kFwUnchecked};
     const Inputs msiOk  {Family::AlderLake, true,  MsiDmic::ipc3ScriptAvailable, false, false, InterfaceInfo::kFwVerified};
     const Inputs msiBad {Family::AlderLake, true,  MsiDmic::ipc3ScriptAvailable, false, false, InterfaceInfo::kFwRejected};

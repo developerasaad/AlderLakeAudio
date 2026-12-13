@@ -1,37 +1,11 @@
-//
-//  CoreAudioSystem.swift
-//  MSIRoutingCoordinator
-//
-//  Everything the coordinator does with CoreAudio:
-//    * read the device list (UID, transport, output data sources, whether the
-//      device has input / output streams) and the default INPUT device;
-//    * set the default input device, given its UID (Req 10.12);
-//    * listen, on the system object, for default input changes, device-list
-//      changes, and coreaudiod restarts.
-//
-//  Input only (task 11.7 rework, owner direction): output is native
-//  AppleHDA/macOS. This file neither reads, sets nor listens to the default
-//  output or the default system output; the only write is setDefaultInput,
-//  whose selector is fixed. `make check-nowrite` fails the build if either
-//  output-default selector (or its four-character code) appears in Sources.
-//
-//  Only AudioObject property calls are used. No IOProc, no AudioUnit, no
-//  AudioQueue, so no audio stream is ever opened (Req 10.13; `make
-//  check-nostream` greps for those APIs). Reading
-//  kAudioDevicePropertyStreams lists the device's stream objects; it does not
-//  start I/O.
-//
-//  Listeners go through JackAgentCore.ListenerRegistry (task 13.2), which
-//  keeps the identical block AudioObjectRemovePropertyListenerBlock needs and
-//  removes every registration in stop() (Req 12.5).
-//
-//  Validates: Requirements 10.11, 10.12, 10.13, 12.5.
-//
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
+
 import Foundation
 import CoreAudio
 import AudioServiceCore
-import AudioServiceCore
 
+/// Reads local CoreAudio device state and writes only the default input device.
 enum CAEvent: String {
     case defaultInput, devices, serviceRestarted
 }
@@ -74,7 +48,6 @@ final class CoreAudioSystem {
         }
     }
 
-    /// Remove every listener this class added (Req 12.5).
     func stop() {
         listeners.removeAll()
     }

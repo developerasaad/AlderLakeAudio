@@ -1,36 +1,7 @@
-//
-//  CombinedOutput.swift
-//  JackAgentCore
-//
-//  Pure identification of the AppleHDA combined output device that layout 200
-//  publishes under Option A (AppleALC fork commit eb0697d): one output device
-//  with the speaker path 0x14 (data source 'ispk') and the headphone path 0x21
-//  (data source 'hdpn'). AppleHDA flips that device's data source on 0x21
-//  presence, so its kAudioDevicePropertyDataSource is the agent's jack trigger
-//  whichever device is the current default output.
-//
-//  The device is chosen by a stable identity, never by its index in the
-//  CoreAudio device list (whose order and AudioObjectIDs change when
-//  coreaudiod restarts or a device reappears):
-//
-//    1. UID tier: UID starts with "AppleHDAEngineOutput:1F,3,0,1," (HDEF at PCI
-//       00:1F.3, codec 0, function group 1; see
-//       evidence/native-routing/coreaudio-snapshot-layout41.txt) AND the output
-//       data sources include 'ispk' or 'hdpn'. AppleHDA lists only the
-//       current one (hardware finding, see hasSpeakerOrHeadphoneSource).
-//    2. Fallback tier: transport 'bltn' (built-in) AND 'ispk' or 'hdpn'.
-//
-//  A tier with more than one candidate is ambiguous and selects nothing (the
-//  agent then relies on its boot/wake checks until the list changes). The
-//  result does not depend on the order of the input list.
-//
-//  Foundation only, no CoreAudio import, so it unit-tests without hardware.
-//
-//  Validates: Requirements 5.1, 5.12.
-//
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
 
 import Foundation
-
 /// Encode a four-character code ("ispk") the way CoreAudio does (big-endian).
 public func fourCC(_ s: String) -> UInt32 {
     precondition(s.utf8.count == 4, "four-character code must be 4 bytes")

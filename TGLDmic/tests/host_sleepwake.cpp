@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2026, TGLDmic contributors.
 // Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
-// Host test for sleep/wake coordination (task 10.3, Requirements 9.6, 9.7).
 // Drives the SleepWake.hpp templates that TGLDmic::gatedSleep / gatedStart /
 // gatedStop run in the kext (SleepWake::powerLost, SleepWake::Guard around
 // Lifecycle::clientStart / clientStop), with a recording backend in place of
@@ -167,7 +166,7 @@ struct Driver {
     }
     // Invariants after every operation.
     void check() const {
-        if (asleep) assert(rig.isIdle());             // Req 9.6: no DMA, DSP off, no hold
+        if (asleep) assert(rig.isIdle());
         assert(rig.streaming() || rig.isIdle());      // never left half up
         assert(clients == startedCount());
         if (clients == 0) assert(rig.isIdle());
@@ -192,7 +191,6 @@ void testMode() {
     assert(SleepWake::mode(gateFor(Prof::Observer)) == Mode::Inactive);
     GateIn adlObserver = gateFor(Prof::Acer); adlObserver.acerService = false;
     assert(SleepWake::mode(adlObserver) == Mode::Inactive);
-    // Task 8.5: the shipped MSI profile has its IPC3 script, so its service
     // takes part in sleep/wake. MsiPending stands for a profile without one.
     static_assert(MsiDmic::ipc3ScriptAvailable, "shipped MSI profile carries the IPC3 script");
     GateIn shipped = gateFor(Prof::MsiPending);
@@ -401,7 +399,6 @@ void testRepeatedCycles() {
 
 void testBounds() {
     using namespace SleepWake;
-    // Acer, MSI (task 8.5 trace) and legacy: stop list 2 (TRIG_STOP, PCM_FREE), teardown 8.
     static_assert(sizeof(MsiDmic::stop) / sizeof(MsiDmic::stop[0]) == 2 &&
                   sizeof(MsiDmic::teardown) / sizeof(MsiDmic::teardown[0]) == 8, "MSI stop/teardown sizes");
     static_assert(quiesceFitsBudget(sizeof(MsiDmic::stop) / sizeof(MsiDmic::stop[0]),
@@ -419,9 +416,7 @@ void testBounds() {
 // Fuzz: random interleavings of start, stop, sleep and wake with random
 // failures and random sleep requests during a gated call, per profile.
 // Driver::check asserts, after every step, that whenever the system is asleep
-// no DMA runs, the DSP is off and no power is held (Req 9.6), plus the
 // refcount/half-state invariants. In addition: the first successful bring-up
-// after a sleep always boots the DSP (Req 9.7), and a wake alone never causes
 // an access.
 void testFuzz() {
     uint64_t seed = 0x10C3A5EEDULL;

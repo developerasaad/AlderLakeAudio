@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8" standalone="no"?>
+<!-- Copyright (c) 2026 Asaad Khan. All rights reserved. -->
 <installer-gui-script minSpecVersion="2">
     <title>AlderLakeAudio</title>
     <organization>com.asaadkhan</organization>

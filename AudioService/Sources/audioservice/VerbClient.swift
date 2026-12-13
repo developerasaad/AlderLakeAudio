@@ -1,30 +1,9 @@
-//
-//  VerbClient.swift
-//  MSIJackAgent
-//
-//  Read-only connection to AppleALC's HDA-verb user client
-//  (ALCUserClientProvider / kMethodExecuteVerb -> sendHdaCommand ->
-//  IOHDACodecDevice::executeVerb).
-//
-//  The IOServiceOpen / IOConnectCallScalarMethod conduit is DERIVED FROM
-//  MicFix (upstream/MicFix/Sources/MicFix/MicFix.swift). MicFix (c) WingLim,
-//  attribution in ../../NOTICE.
-//
-//  Task 6.6, observational agent (owner direction): this client sends GET
-//  verbs only. The single IOConnectCallScalarMethod call is the transport of
-//  JackAgentCore.ReadOnlyVerbConduit, which refuses any command that is not
-//  GET_PIN_SENSE (0xF09), GET_PIN_WIDGET_CONTROL (0xF07) or
-//  GET_CONFIGURATION_DEFAULT (0xF1C) with payload 0, before the transport is
-//  called. The COEF/COEFEX write helpers, the pin-control and EAPD writes and
-//  the combo-jack program that earlier versions had are deleted.
-//
-//  Validates: Requirements 5.11 (no sample data), 4.10, 7.1.
-//
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
 
 import Foundation
 import IOKit
 import AudioServiceCore
-
 final class VerbClient {
     private var service: io_service_t = 0
     private var connection: io_connect_t = 0

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2026, TGLDmic contributors.
 // Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
-// Host check of the MSI IPC3 script from the owner's Linux SOF trace (task 8.5,
 // real trace; MsiDmicProfile.hpp) and of the per-profile values Capture.cpp
 // writes with it (CaptureProfile.hpp): message structure and order, the
 // DAI_CONFIG / PCM_PARAMS / SET_VALUE contents, the runtime PCM_PARAMS patch,
@@ -213,7 +212,6 @@ void testPcmParams() {
     assert(patchPcmParams(legacy, m.words, geometry(Kind::Legacy), 0x1000, 1) && (legacy[kPcmParamTagCh] >> 16) == 4);
 }
 
-// Task 10.2 finding (a): SD_FMT for the MSI descriptor is 0x0041, not 0x0043.
 void testSdFmt() {
     static_assert(sdFmt48k(kFmtBits32, 2) == 0x0041 && sdFmt48k(kFmtBits32, 4) == 0x0043, "AC_FMT 48k/32-bit");
     assert(geometry(kind(false, true)).hdaFormat == MsiDmic::hdaFormat && MsiDmic::hdaFormat == 0x0041);
@@ -238,7 +236,6 @@ void testControls() {
            eq[23] == 0x00464F53);                                  // DATA_SET, BINARY, "SOF" blob
 }
 
-// Requirement 8.3 and task 10.3 finding (b): stop, sleep quiesce and one start
 // attempt with the MSI script stay within their budgets.
 void testBounds() {
     using namespace Lifecycle;

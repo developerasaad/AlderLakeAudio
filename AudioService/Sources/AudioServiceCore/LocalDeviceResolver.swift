@@ -1,45 +1,9 @@
-//
-//  LocalDeviceResolver.swift
-//  RoutingCore
-//
-//  Builds the reducer's LocalDevices from the CoreAudio device list, by UID
-//  and identity only, never by list index (Req 10.12).
-//
-//  Under layout 200 (AppleALC fork, Option A) and the MSI TGLDmic HAL, live
-//  on Stage B (tools/ca_probe.swift):
-//
-//    headset mic          the one AppleHDA input engine of HDEF with input
-//                         streams ("AppleHDAEngineInput:1F,3,0,1,"; live
-//                         "Built-in Line Input" AppleHDAEngineInput:1F,3,0,1,0:1,
-//                         data source 'line', no jackIsConnected), node 0x19.
-//                         Layout 200 has no 0x12, so it is the only one.
-//    dmic                 "TGLDmic_InternalMic_P3_UID" (evidence/dmic-hal.md;
-//                         live "Internal Microphone (TGLDmic)", source 'imic')
-//    speaker = headphone  informational only: the combined AppleHDA output,
-//                         chosen by JackAgentCore.resolveCombinedOutput (one
-//                         of 'ispk' / 'hdpn'; AppleHDA lists only the current
-//                         data source). The coordinator is input-only (task
-//                         11.7 rework) and never sets the output; this role
-//                         is shown by `status` and fills LocalDevices.
-//    other local          every other AppleHDA engine of HDEF, and the
-//                         upstream TGLDmic UID; Local, but never a target
-//
-//  The input roles do not depend on the output role: the headset mic and the
-//  DMIC resolve the same whether the output is found, ambiguous or absent,
-//  and every AppleHDA output engine is Local either way.
-//
-//  A role that cannot be resolved (device not published yet, layout rolled
-//  back, two candidates) gets a placeholder UID that CoreAudio never
-//  publishes. The reducer then treats that target as unavailable: it never
-//  selects it (Req 12.7) and the coordinator retries it (Req 10.14). The DMIC
-//  UID is fixed, so a missing DMIC behaves the same way.
-//
-//  Validates: Requirements 10.12, 12.7.
-//
-import Foundation
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
 
+import Foundation
 public enum LocalIdentity {
-    /// MSI profile DMIC_HAL device UID (forks/TGLDmic/hal/EnhancedAudio.hpp).
+    /// MSI profile DMIC_HAL device UID (TGLDmic/hal/EnhancedAudio.hpp).
     public static let dmicUID = "TGLDmic_InternalMic_P3_UID"
     /// Upstream / Acer TGLDmic UID. Local if it ever appears, never a target.
     public static let upstreamDmicUID = "TGLDmic_InternalMic_UID"

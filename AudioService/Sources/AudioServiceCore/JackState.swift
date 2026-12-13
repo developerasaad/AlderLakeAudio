@@ -1,21 +1,9 @@
-//
-//  JackState.swift
-//  JackAgentCore
-//
-//  Jack_State / HeadsetType value types for the MSI Modern 14 C12MO
-//  Jack_Event_Path. They mirror the enums in tools/headset_classifier.py and
-//  are the one JackState definition the routing coordinator also uses.
-//
-//  Pure value types. Foundation only, so this module compiles and unit-tests
-//  without CoreAudio/IOKit and without hardware.
-//
-//  Validates: Requirements 5.2, 5.10.
-//
-import Foundation
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
 
+import Foundation
 /// The Jack_State of the Combo_Jack (requirements glossary). `.unknown` is
 /// the result of a failed pin-sense read and the agent's failure state; the
-/// routing coordinator moves no default on it (Req 6.3, 12.6).
 public enum JackState: String, Equatable, CaseIterable {
     case unplugged = "Unplugged"
     case headphones = "Headphones"

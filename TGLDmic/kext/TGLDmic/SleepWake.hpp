@@ -2,7 +2,6 @@
 // Copyright (c) 2026, TGLDmic contributors.
 // Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
 // Pure, hardware-free sleep/wake transitions for every TGLDmic profile (legacy
-// TGL/CML, Acer A515-57, MSI Modern 14 C12MO). Task 10.3, Requirements 9.6, 9.7.
 //
 // How the kext reaches this code (Capture.cpp, TGLDmic.cpp):
 //   * TGLDmic is an IOPM child of the HDA driver object (AppleHDAController on
@@ -34,7 +33,6 @@ namespace SleepWake {
 // --- Which configurations take part ----------------------------------------
 // Inactive: no CoreAudio service (MSI read-only observer, PCI-only observer,
 //   boot-only experiments). Never joins the power tree, so it gets no callback.
-// PendingIpc3: MSI service whose IPC3 script is pending (task 13.3). It never
 //   powers the DSP or holds power. Sleep and wake leave it untouched.
 // Service: Acer service, MSI service with the script, legacy service.
 enum class Mode : uint8_t { Inactive, PendingIpc3, Service };
@@ -106,7 +104,6 @@ inline bool powerGranted(State &s) {
 // * A start that is running when a sleep request arrives stops before its next
 //   step and rolls back, so the waiting sleep handler finds nothing to undo.
 // * firmwareRunning() is false after a sleep until bootFirmware() succeeds, so
-//   the first start after wake always boots the DSP again (Requirement 9.7).
 // * The last stop of a session that sleep already tore down only drops the
 //   power request. It makes no controller or DSP access.
 template <class Ops>

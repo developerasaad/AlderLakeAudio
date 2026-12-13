@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2026, TGLDmic contributors.
 // Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
-// Host test for the controller-sharing rules (task 10.2, Requirements 9.1, 9.2,
 // 9.3, 9.4, 9.9; evidence/hda-resource-audit.md section 5). Covers GCAP
 // decoding, the fixed MSI descriptor selection (no fallback), the single-bit
 // RMW helpers and the BAR0 / PCI config / BAR4 write guard. No hardware:

@@ -1,16 +1,10 @@
-//
-//  MSIGateTests.swift
-//  JackAgentCoreTests
-//
-//  Unit tests for the pure MSI gate (mirrors Python property test 5.5 against
-//  tools/msi_gate.py): true iff the exact MSI tuple; any single-field mutation
-//  is false; the full predicate also requires codec + codec subsystem + layout.
-//
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
 
 import XCTest
 @testable import AudioServiceCore
 
-final class MSIGateTests: XCTestCase {
+final class HardwareIdentityGateTests: XCTestCase {
 
     func testExactTupleIsMSI() {
         XCTAssertTrue(isMSI(MSI_IDENTITY))
