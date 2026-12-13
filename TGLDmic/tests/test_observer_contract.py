@@ -12,21 +12,19 @@ KEXT = ROOT / "kext" / "TGLDmic"
 
 
 class ObserverContract(unittest.TestCase):
-    def test_pci_matching_preserves_upstream(self):
+    def test_pci_matching_is_the_supported_controller_only(self):
         with (KEXT / "Info.plist").open("rb") as handle:
             plist = plistlib.load(handle)
         matches = plist["IOKitPersonalities"]["TGLDmic"]["IOPCIPrimaryMatch"].split()
-        self.assertEqual(set(matches), {
-            "0x02c88086", "0x9dc88086", "0xa3488086", "0x06c88086",
-            "0xa0c88086", "0x43c88086", "0x34c88086", "0x51c88086",
-        })
-
-    def test_candidate_precedes_legacy_overrides(self):
+        self.assertEqual(matches, ["0x51c88086"])
+    def test_probe_accepts_only_the_supported_controller(self):
         src = (KEXT / "TGLDmic.cpp").read_text()
-        self.assertLess(src.index("if (device == 0x51C8)"),
-                        src.index('if (bootArg("-tgldmiccml"))'))
-        self.assertIn("kPlatformAlderLake", (KEXT / "TGLDmic.hpp").read_text())
-
+        probe = src.split("IOService *TGLDmic::probe(IOService *provider, SInt32 *score) {", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("if (pciId != 0x51c88086u) {", probe)
+        self.assertLess(probe.index("if (pciId != 0x51c88086u) {"), probe.index("return super::probe(provider, score);"))
+        self.assertEqual(probe.count("super::probe("), 1)
+        for removed in ("-tgldmiccml", "-tgldmictgl", "-tgldmicforce", "kPlatformTigerLake", "kPlatformCometLake"):
+            self.assertNotIn(removed, probe)
     def test_observer_returns_before_bar_mapping(self):
         src = (KEXT / "TGLDmic.cpp").read_text()
         start = src.split("bool TGLDmic::start(IOService *provider) {", 1)[1]

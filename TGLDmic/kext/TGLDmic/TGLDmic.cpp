@@ -267,71 +267,16 @@ IOService *TGLDmic::probe(IOService *provider, SInt32 *score) {
     auto dev = OSDynamicCast(IOPCIDevice, provider);
     if (!dev) return nullptr;
 
+    // Physical PCI configuration wins over spoofed registry properties. Only the
+    // Alder Lake PCH-P HD Audio controller is supported; the exact MSI subsystem
+    // and NHLT gate (matchMsiProfile) runs in start().
     pciId = dev->configRead32(kIOPCIConfigVendorID);
-    uint16_t vendor = pciId & 0xFFFF;
-    uint16_t device = (pciId >> 16) & 0xFFFF;
-
-    if (vendor != 0x8086) {
-        IOLog("TGLDmic: probe: unexpected PCI vendor %04x (id %08x), not attaching\n", vendor, pciId);
+    if (pciId != 0x51c88086u) {
+        IOLog("TGLDmic: probe: PCI id %08x is not the supported Alder Lake controller 8086:51c8, not attaching\n", pciId);
         return nullptr;
     }
-
-    // Physical PCI configuration wins over spoofed registry properties and boot overrides.
-    // Do not let ADL fall through to the existing TGL/CML firmware paths.
-    if (device == 0x51C8) {
-        platformFamily = kPlatformAlderLake;
-        IOLog("TGLDmic: Alder Lake candidate 8086:51c8; PCI-only observer\n");
-        return super::probe(provider, score);
-    }
-
-    platformFamily = kPlatformUnknown;
-    switch (device) {
-        // Comet Lake / Cannon Lake / Coffee Lake family (cAVS 1.8)
-        case 0x02C8: // Comet Lake PCH-LP (Lenovo ThinkPad X1 Carbon Gen 7 i7-10710U / i5-10210U)
-        case 0x9DC8: // Cannon Lake / Whiskey Lake PCH-LP (Lenovo ThinkPad X1 Carbon Gen 7 i7-8565U)
-        case 0x06C8: // Comet Lake PCH-H
-        case 0xA348: // Cannon Point / Coffee Lake PCH-H
-            platformFamily = kPlatformCometLake;
-            break;
-
-        // Tiger Lake family (cAVS 2.5)
-        case 0xA0C8: // Tiger Lake-LP (11th-gen Core, UP3/UP4)
-        case 0x43C8: // Tiger Lake-H
-            platformFamily = kPlatformTigerLake;
-            break;
-
-        // Spoofed IDs (e.g. OpenCore spoof for AppleALC)
-        case 0x34C8: // Ice Lake-LP spoof
-            // Default to Comet Lake if running on Comet Lake/Cannon Lake hardware
-            platformFamily = kPlatformCometLake;
-            break;
-
-        default:
-            break;
-    }
-
-    // Explicit boot-arg overrides:
-    // -tgldmiccml: force Comet Lake / Cannon Lake mode
-    // -tgldmictgl: force Tiger Lake mode
-    // -tgldmicforce: attach regardless of PCI ID
-    if (bootArg("-tgldmiccml")) {
-        platformFamily = kPlatformCometLake;
-    } else if (bootArg("-tgldmictgl")) {
-        platformFamily = kPlatformTigerLake;
-    }
-
-    if (platformFamily == kPlatformUnknown) {
-        if (bootArg("-tgldmicforce")) {
-            platformFamily = kPlatformCometLake;
-            IOLog("TGLDmic: probe: forced attach on unlisted PCI ID 8086:%04x (-tgldmicforce)\n", device);
-        } else {
-            IOLog("TGLDmic: probe: unrecognised PCI id 8086:%04x (id %08x), not attaching (use -tgldmiccml or -tgldmicforce to override)\n",
-                  device, pciId);
-            return nullptr;
-        }
-    }
-
-    IOLog("TGLDmic: probe: attaching to %s (PCI 8086:%04x)\n", platformName(), device);
+    platformFamily = kPlatformAlderLake;
+    IOLog("TGLDmic: Alder Lake controller 8086:51c8\n");
     return super::probe(provider, score);
 }
 
