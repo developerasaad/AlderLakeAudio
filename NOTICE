@@ -9,3 +9,9 @@ The embedded sof-adl.ri firmware is Intel-signed Sound Open Firmware 2.2.0-
 Lilu and MacKernelSDK are build/runtime prerequisites obtained separately at
 the revisions recorded in Dependencies.lock. They are not modified or bundled
 by this repository. AppleALC retains its upstream Lilu dependency.
+
+AudioService's AppleALC user-client interaction was developed with MicFix as a
+technical reference. MicFix had no declared licence at the pinned workspace
+revision. No MicFix source file or binary is distributed here. Public release
+requires a provenance review or written permission before asserting that this
+independent implementation is clear for distribution.
