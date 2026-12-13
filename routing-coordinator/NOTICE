@@ -1,0 +1,15 @@
+MSIRoutingCoordinator — attribution notice
+==========================================
+
+MSIRoutingCoordinator is the MSI Modern 14 C12MO Routing_Coordinator
+(Integration_Workspace task 11.7). It is a new, local component licensed under
+the BSD 3-Clause License (see LICENSE).
+
+It contains no code copied from upstream projects. It links the local
+JackAgentCore library (../jack-agent, same workspace, BSD 3-Clause), and its
+CoreAudio listener and power-notification code follow the same pattern as
+../jack-agent/Sources/MSIJackAgent (see ../jack-agent/NOTICE for that
+component's MicFix attribution).
+
+RoutingCore/Routing.swift is a Swift port of the workspace's own reference
+model, tools/routing.py.

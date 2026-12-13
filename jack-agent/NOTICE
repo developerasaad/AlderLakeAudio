@@ -1,0 +1,96 @@
+MSIJackAgent — attribution and derivation notice
+=================================================
+
+MSIJackAgent is the MSI Modern 14 C12MO Jack_Event_Path user-space agent
+(Integration_Workspace task 6.6). It is a new, local component. Since the
+task 6.6 observational rework (version 2.0.0) it writes no codec state: it
+sends only the GET verbs 0xF09, 0xF07 and 0xF1C. Portions of its mechanism
+are derived from the projects below; earlier versions also took ALC256
+vendor-coefficient (COEF) facts from them, and that history is kept here.
+
+MSIJackAgent's own code is licensed under the BSD 3-Clause License (see
+LICENSE). That licence covers only the code written for this component; it does
+not relicense anything taken from the projects below.
+
+1. MicFix  —  https://github.com/WingLim/MicFix
+   Copyright (c) WingLim.
+   Pinned in this workspace at upstream/MicFix (revisions.json commit
+   ff9c0cd5d7a6f678aa0d42b9bc6f32a3e32b69e7).
+   Licence: NONE DECLARED. The pinned commit has no LICENSE/COPYING file and
+   the GitHub repository metadata reports no licence (checked 2026-12-12,
+   task 14.6). See "MicFix licence status" below.
+
+   Derived from MicFix (current sources):
+     * The AppleALC verb-user-client conduit: opening ALCUserClientProvider
+       with IOServiceOpen and sending HDA verbs via IOConnectCallScalarMethod
+       to the kMethodExecuteVerb (0) selector (Sources/MSIJackAgent/VerbClient.swift,
+       Sources/MSIJackAgent/HDAVerb.swift).
+     * The HDA verb encoding convention nid<<20 | verb<<8 | param
+       (Sources/JackAgentCore/GetVerbAllowlist.swift).
+     * The event-driven, no-polling trigger: a CoreAudio
+       kAudioDevicePropertyDataSource property listener
+       (Sources/MSIJackAgent/Listener.swift).
+     * The IORegistry identity walk (ALCUserClientProvider -> IOHDACodecDevice
+       -> AppleHDAController -> HDEF) used to read the codec/PCI identity
+       (Sources/MSIJackAgent/Identity.swift).
+   Removed in 2.0.0: the COEF read/write/update helpers and the ALC256
+   CTIA/OMTP and unplugged coef0256 constants (CodecProgram.swift).
+
+2. ComboJack  —  https://github.com/macos86/ComboJack
+   (pinned in revisions.json at fe27819b01508e051836feef7659979deef52977;
+   a continuation of the original hackintosh-stuff/ComboJack)
+   Licence: BSD 2-Clause, Copyright (c) 2024, Lorys89
+   (see upstream/ComboJack/LICENSE).
+   Facts taken from ComboJack (no code), up to version 1.0.0 only:
+     * The ALC256 headphone-only COEF value (0x45 <- 0xC489) and pin handling
+       (CodecProgram.swift, removed in 2.0.0). The current sources use no
+       ComboJack fact.
+
+3. Linux kernel — sound/pci/hda/patch_realtek.c
+   (SPDX-License-Identifier: GPL-2.0-or-later in the file; the kernel as a
+   whole is GPL-2.0 WITH Linux-syscall-note, see upstream/linux/COPYING)
+   Pinned at upstream/linux (v6.12 LTS,
+   adc218676eef25575469234709c2d87185ca223a).
+   Only register facts (COEF indices, values, masks, order and settle times)
+   were taken from patch_realtek.c. No Linux source text is copied; task 14.6
+   (scripts/check-licenses.sh) checks this by line comparison.
+   Up to version 1.0.0 the ALC256 alc_determine_headset_type sequence was
+   ported here (Classification.swift, CodecProgram.swift, HeadsetProbe.swift,
+   all removed in 2.0.0). The facts remain only in the host reference model
+   tools/headset_classifier.py. The current sources use only HDA-specification
+   facts (GET_PIN_SENSE bit 31, the GET verb ids).
+
+What is new in MSIJackAgent (not from the above):
+   * The GET-only verb conduit (JackAgentCore/GetVerbAllowlist.swift) and the
+     source check that the sources cannot express a SET verb (make
+     check-nowrite, SourceNoWriteTests).
+   * The read-only classification from 0x21/0x19 pin sense with one bounded
+     0x19 re-check (JackAgentCore/Observational.swift).
+   * The hard MSI hardware activation gate (JackAgentCore/MSIGate.swift,
+     mirroring tools/msi_gate.py): no codec verb is sent unless the exact
+     MSI identity is read from hardware.
+   * The Debounce_Window coalescing of same-state transitions.
+   * The no-poll Jack_State publication channel (Darwin notification + JSON
+     payload) for the Routing_Coordinator, and the publish-nothing `observe`
+     mode.
+   * Log rate-limiting and wake handling via IORegisterForSystemPower.
+
+No upstream source file is copied verbatim into this component. Where an
+upstream constant or mechanism is reused, it is reimplemented and cited above
+and in the relevant source-file header comments.
+
+MicFix licence status (task 14.6)
+---------------------------------
+MicFix publishes no licence, so by default its author keeps all rights and no
+licence can be "compatible" with it in the sense of a grant. What MSIJackAgent
+takes from MicFix is limited to:
+   * interface facts dictated by AppleALC and IOKit (the ALCUserClientProvider
+     class name, selector 0, three scalar inputs nid/verb/param, one output);
+   * the HDA verb encoding and opcode values from the HDA specification;
+   * the design idea of a CoreAudio DataSource listener and an IORegistry
+     parent walk.
+These are reimplemented, not copied as files. The closest textual resemblance
+is the IOConnectCallScalarMethod call in VerbClient, which follows the same
+short API-dictated statement order as MicFix sendHDAVerb. Before any public
+distribution of MSIJackAgent, either obtain a licence statement from the
+MicFix author (WingLim) or rewrite that call without reference to MicFix.
