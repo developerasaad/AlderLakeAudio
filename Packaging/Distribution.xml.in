@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<installer-gui-script minSpecVersion="2">
+    <title>AlderLakeAudio</title>
+    <organization>com.asaadkhan</organization>
+    <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+    <options customize="never" hostArchitectures="x86_64" require-scripts="true"/>
+    <allowed-os-versions>
+        <os-version min="15.0" before="16.0"/>
+    </allowed-os-versions>
+    <installation-check script="checkSystemVersion()"/>
+    <script><![CDATA[
+function checkSystemVersion() {
+    var version = system.version.ProductVersion;
+    if (version < "15.0" || version >= "16.0") {
+        return false;
+    }
+    return true;
+}
+    ]]></script>
+    <welcome file="Welcome.html"/>
+    <license file="License.rtf"/>
+    <conclusion file="Conclusion.html"/>
+    <choices-outline>
+        <line choice="com.asaadkhan.alderlakeaudio"/>
+    </choices-outline>
+    <choice id="com.asaadkhan.alderlakeaudio" visible="false">
+        <pkg-ref id="com.asaadkhan.alderlakeaudio"/>
+    </choice>
+    <pkg-ref id="com.asaadkhan.alderlakeaudio" version="@VERSION@" onConclusion="RequireRestart">AlderLakeAudio-component.pkg</pkg-ref>
+</installer-gui-script>

@@ -1,12 +1,41 @@
 #!/bin/zsh
 # Copyright (c) 2026 Asaad Khan. All rights reserved.
 set -eu
-[[ "$(uname -m)" == "x86_64" ]] || { echo 'AlderLakeAudio requires Intel x86_64 macOS.' >&2; exit 1; }
-[[ "$(uname -r)" == 24.* ]] || { echo 'AlderLakeAudio supports macOS Sequoia (Darwin 24) only.' >&2; exit 1; }
-# The package carries only a userspace HAL and LaunchAgent. Refuse a clearly
-# unsupported controller before replacing project-owned userspace files.
-/usr/sbin/ioreg -rl -c IOPCIDevice 2>/dev/null | /usr/bin/grep -q '"device-id" = <c8510000>' || {
-  echo 'The required Intel Alder Lake HD Audio controller (8086:51C8) was not found.' >&2
-  exit 1
-}
+
+root="$3"
+service_root="$root/Library/Application Support/AlderLakeAudio"
+hal="$root/Library/Audio/Plug-Ins/HAL/TGLDmic.driver"
+agent="$root/Library/LaunchAgents/com.asaadkhan.alderlakeaudio.service.plist"
+
+[[ "$root" == '/' ]] || { print -u2 'AlderLakeAudio installs only on the local startup volume.'; exit 1; }
+[[ "$(/usr/bin/uname -m)" == 'x86_64' ]] || { print -u2 'AlderLakeAudio requires Intel x86_64 macOS.'; exit 1; }
+[[ "$(/usr/bin/uname -r)" == 24.* ]] || { print -u2 'AlderLakeAudio supports macOS Sequoia (Darwin 24) only.'; exit 1; }
+
+# A matching controller and PCI subsystem must appear on the same IOPCIDevice.
+if ! /usr/sbin/ioreg -l -w0 -c IOPCIDevice | /usr/bin/awk '
+    /^[-+| ]*o / { if (device && subsystem) found=1; device=0; subsystem=0 }
+    /"device-id" = <c8510000>/ { device=1 }
+    /"subsystem-id" = <fe130000>/ { subsystem=1 }
+    END { if (device && subsystem) found=1; exit(found ? 0 : 1) }
+'; then
+    print -u2 'AlderLakeAudio requires Intel 8086:51C8 with PCI subsystem 1462:13FE.'
+    exit 1
+fi
+
+for path in "$service_root" "$hal" "$agent"; do
+    [[ ! -L "$path" ]] || { print -u2 "Refusing to replace symbolic-link installation path: $path"; exit 1; }
+done
+
+# A loaded incompatible kext must not be paired with this HAL. Missing runtime
+# properties are recoverable because the package may be staged before restart.
+interface=$(/usr/sbin/ioreg -l -w0 -c TGLDmic 2>/dev/null | /usr/bin/awk -F'= ' '/"TGLDmicInterface"/ { gsub(/[^0-9]/, "", $2); print $2; exit }')
+if [[ -n "$interface" && "$interface" != '3' ]]; then
+    print -u2 "The loaded TGLDmic interface version ($interface) is incompatible with this release."
+    exit 1
+fi
+
+if [[ -z "$interface" ]]; then
+    print 'TGLDmic is not currently loaded. The userspace components will be staged; restart after installing the matching OpenCore kexts.'
+fi
+
 exit 0
