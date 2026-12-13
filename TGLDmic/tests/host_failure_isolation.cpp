@@ -404,7 +404,7 @@ struct Dmic {
         if (at(Fault::AdspcsOwned)) side(2, 0, hw.adspcs | SPA0 | CPA0);
         if (d32() & (0x0F000000u | 0x000F0000u)) { fail("DSP already owned or powered"); return false; }
         if (at(Fault::FirmwareSha)) { fail("firmware SHA-256 mismatch"); return false; }
-        if (at(Fault::LoaderDma)) { fail("DMA alloc (<4GB contiguous)"); return false; }
+        if (at(Fault::LoaderDma)) { fail("DMA alloc (<4GB scatter-gather)"); return false; }
         loaderDma = 2;
         if (at(Fault::LoaderRace)) {
             side(0, kSd15, hw.raw32(kSd15) | 2u << 20);
@@ -414,7 +414,7 @@ struct Dmic {
         if (at(Fault::LoaderSrst)) hw.srstStuck |= 1u << kLdr;
         bool ok = false;
         do {
-            if (!FailureIsolation::claimLoader(*this, FailureIsolation::Caps{kPp, kSpb}, ldr, kLdr, kLdrTag, kFwBytes, 0x10000000ull)) { fail("loader stream reset"); break; }
+            if (!FailureIsolation::claimLoader(*this, FailureIsolation::Caps{kPp, kSpb}, ldr, kLdr, kLdrTag, kFwBytes, 0x10000000ull, 1)) { fail("loader stream reset"); break; }
             if (at(Fault::BootDspStuck)) hw.cpaStuck = true;
             if (at(Fault::CoreUp)) hw.cpaNoUp = true;
             dw32(DSP::ADSPCS, d32() | SPA0);

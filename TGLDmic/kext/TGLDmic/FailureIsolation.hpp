@@ -92,12 +92,14 @@ template <class R> void program(R &r, uint32_t sd, uint32_t tag, uint32_t cbl, u
 }
 }
 
-// DSP code loader (hda_cl_stream_prepare): decouple, stop/reset, program a
-// 2-entry BDL at `bdl`, then SPIB enable with the full size. Same register
-// order as the base. False if the stop/reset failed (the claim stays active,
-// so the caller's release decides whether the descriptor is stuck).
+// DSP code loader (hda_cl_stream_prepare): decouple, stop/reset, program the
+// loader BDL at `bdl` (lvi = entries - 1; task 8.6 hardware fix: the firmware
+// buffer is scatter-gather, DmaSg::build, 2..256 entries), then SPIB enable
+// with the full size. Same register order and registers as the base. False if
+// the stop/reset failed (the claim stays active, so the caller's release
+// decides whether the descriptor is stuck).
 template <class R> bool claimLoader(R &r, const Caps &c, Claim &cl, uint32_t idx, uint32_t tag,
-                                    uint32_t fwBytes, uint64_t bdl) {
+                                    uint32_t fwBytes, uint64_t bdl, uint16_t lvi) {
     cl = Claim{};
     cl.index = idx;
     const uint32_t sd = HdaAccess::sdOffset(idx);
@@ -105,7 +107,7 @@ template <class R> bool claimLoader(R &r, const Caps &c, Claim &cl, uint32_t idx
     if (!stopReset(r, sd)) return false;
     r.w32(sd + HDA::SD_BDPL, 0); r.w32(sd + HDA::SD_BDPU, 0);
     cl.programmed = true;
-    detail::program(r, sd, tag, fwBytes, kLoaderFormat, 1, bdl);
+    detail::program(r, sd, tag, fwBytes, kLoaderFormat, lvi, bdl);
     if (c.spb) {
         cl.spibeSaved = r.r32(detail::spbFcctl(c));
         cl.spibSaved = r.r32(detail::spib(c, idx));

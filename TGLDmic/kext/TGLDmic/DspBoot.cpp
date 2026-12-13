@@ -53,6 +53,12 @@ static_assert(PCI_PGCTL == HdaAccess::kPciPgctl && PCI_PGCTL_ADSPPGD == HdaAcces
               VS_D0I3C == HdaAccess::kD0i3c, "DspBoot register constants must match HdaAccess.hpp");
 }
 
+// Task 8.6 hardware fix: a fully scattered firmware buffer (one segment per
+// page) still fits one BDL. sof-adl.ri payload: 525056 - 768 = 524288 bytes =
+// 128 pages; every shipped image (sof-tgl 525056, sof-cml 557824) is under 1 MiB.
+static_assert(DmaSg::worstEntries(525056u - 768u, 0) == 128, "sof-adl.ri payload is 128 pages");
+static_assert(DmaSg::worstEntries(1u << 20, 0) <= DmaSg::kMaxEntries, "a 1 MiB firmware fits one BDL");
+
 void TGLDmic::fail(const char *what, uint32_t value) {
     snprintf(bootResult, sizeof(bootResult), "FAIL %s (0x%08x)", what, value);
     LOG("boot: %s", bootResult);
@@ -154,15 +160,13 @@ bool TGLDmic::streamStopReset(uint32_t sd) {
     return false;
 }
 
-bool TGLDmic::prepareLoaderStream(uint32_t idx, uint32_t tag, size_t fwBytes) {
+bool TGLDmic::prepareLoaderStream(uint32_t idx, uint32_t tag, size_t fwBytes, uint32_t bdlEntries) {
     uint32_t sd = sdOffset(idx);
-    // Two BDL entries (HDA requires LVI >= 1): fw split in halves, no IOC.
-    // Written to memory before the descriptor is touched; the engine reads it only after RUN.
-    uint32_t half = (uint32_t)(fwBytes / 2) & ~0x7Fu;
-    struct Bdle { uint32_t lo, hi, len, ioc; };
-    auto bdl = reinterpret_cast<Bdle *>(bdlBuf.virt);
-    bdl[0] = { (uint32_t)clBuf.iova, (uint32_t)(clBuf.iova >> 32), half, 0 };
-    bdl[1] = { (uint32_t)(clBuf.iova + half), (uint32_t)((clBuf.iova + half) >> 32), (uint32_t)fwBytes - half, 0 };
+    // The BDL (DmaSg::build in bootDsp, task 8.6 hardware fix) is already in
+    // bdlBuf: one entry per contiguous run of the scatter-gather firmware
+    // buffer, 2..256 entries (two halves when the buffer is one run, as the
+    // base), no IOC. The engine reads it only after RUN.
+    if (bdlEntries < DmaSg::kMinEntries || bdlEntries > DmaSg::kMaxEntries) { fail("loader BDL entry count", bdlEntries); return false; }
     bdlBuf.sync(); clBuf.sync();
     // FailureIsolation::claimLoader, same register order as the base: decouple
     // (PROCEN, so the DMA goes to the DSP and not the HDA link), stop/reset,
@@ -170,7 +174,8 @@ bool TGLDmic::prepareLoaderStream(uint32_t idx, uint32_t tag, size_t fwBytes) {
     // with the full size: with SPIB enabled and SPIB = 0 the engine fetches
     // nothing. The claim records each change so the release restores it.
     HdaRegs r = regs();
-    if (!FailureIsolation::claimLoader(r, hdaCaps(), ldrClaim, idx, tag, (uint32_t)fwBytes, bdlBuf.iova)) {
+    if (!FailureIsolation::claimLoader(r, hdaCaps(), ldrClaim, idx, tag, (uint32_t)fwBytes, bdlBuf.iova,
+                                       (uint16_t)(bdlEntries - 1))) {
         fail("loader stream reset", r32(sd)); return false;
     }
     if (spbOffset) {
@@ -182,8 +187,9 @@ bool TGLDmic::prepareLoaderStream(uint32_t idx, uint32_t tag, size_t fwBytes) {
     }
     LOG("boot: PPCTL 0x%08x (PROCEN bit %u %s)", r32(ppOffset + HDA::PP_PPCTL), idx,
         (r32(ppOffset + HDA::PP_PPCTL) & (1u << idx)) ? "set" : "NOT set");
-    LOG("boot: loader stream %u (sd 0x%x) tag %u, fw %zu bytes @iova 0x%llx, bdl @0x%llx",
-        idx, sd, tag, fwBytes, (unsigned long long)clBuf.iova, (unsigned long long)bdlBuf.iova);
+    LOG("boot: loader stream %u (sd 0x%x) tag %u, fw %zu bytes in %u segment(s) from @iova 0x%llx, bdl @0x%llx LVI %u",
+        idx, sd, tag, fwBytes, clBuf.segments(), (unsigned long long)clBuf.iova, (unsigned long long)bdlBuf.iova,
+        bdlEntries - 1);
     return true;
 }
 
@@ -474,14 +480,32 @@ bool TGLDmic::bootDsp() {
         fail("spare output stream in use by the HDA driver", idx); return false;
     }
 
-    if (!clBuf.alloc(pci, fwBytes) || !bdlBuf.alloc(pci, 4096)) { clBuf.release(); bdlBuf.release(); fail("DMA alloc (<4GB contiguous)", 0); return false; }
+    // Task 8.6 hardware fix: the firmware buffer is scatter-gather below 4 GB
+    // (DmaBuffer.hpp, DmaSg.hpp; Linux hda_cl_prepare uses SNDRV_DMA_TYPE_DEV_SG).
+    // The base allocated it physically contiguous and, after some uptime, every
+    // on-demand start failed here (kmem_alloc_contig found no 128-page run below
+    // 4 GB). Each boot allocates it again and bootDsp frees it at the end, as
+    // before, so no DMA buffer outlives the session (Req 8.11). The BDL is built
+    // and checked here, before any DSP, HDA or PCI write: a refusal writes nothing.
+    if (!clBuf.alloc(pci, fwBytes, DmaSg::kMaxSegments) || !bdlBuf.alloc(pci, DmaSg::kBdlBytes)) {
+        const uint32_t which = clBuf.mem ? 1u : 0u;   // 0: firmware buffer, 1: BDL page
+        clBuf.release(); bdlBuf.release();
+        fail("DMA alloc (<4GB scatter-gather)", which); return false;
+    }
     memcpy(clBuf.virt, fwData + skip, fwBytes);
+    const DmaSg::Built ldrBdl = DmaSg::build(clBuf.list, fwBytes, 0, reinterpret_cast<DmaSg::Bdle *>(bdlBuf.virt),
+                                             DmaSg::kMaxEntries);
+    if (ldrBdl.error != DmaSg::Error::None) {
+        LOG("boot: loader BDL refused: %s (%u segments)", DmaSg::errorText(ldrBdl.error), clBuf.segments());
+        clBuf.release(); bdlBuf.release();
+        fail("loader BDL refused", (uint32_t)ldrBdl.error); return false;
+    }
     {
         IOMapper *m = IOMapper::copyMapperForDevice(pci);
-        LOG("boot: DMA device mapper %s, mode %s, fw phys 0x%llx -> bus 0x%llx",
+        LOG("boot: DMA device mapper %s, mode %s, fw phys 0x%llx -> bus 0x%llx, %u segment(s), %u BDL entries",
             m ? m->getMetaClass()->getClassName() : "none", clBuf.physical ? "physical" : "mapped",
             (unsigned long long)clBuf.mem->getPhysicalSegment(0, nullptr, kIOMemoryMapperNone),
-            (unsigned long long)clBuf.iova);
+            (unsigned long long)clBuf.iova, clBuf.segments(), ldrBdl.entries);
         OSSafeReleaseNULL(m);
     }
 
@@ -512,7 +536,7 @@ bool TGLDmic::bootDsp() {
     bool ok = false;
     uint32_t v = 0;
     do {
-        if (!prepareLoaderStream(idx, tag, fwBytes)) break;
+        if (!prepareLoaderStream(idx, tag, fwBytes, ldrBdl.entries)) break;
         // cl_dsp_init step 1..4
         if (!corePowerUp()) break;
         dw32(DSP::HIPCIDR, DSP::IPC_BUSY | ROM_IPC_CONTROL | ROM_IPC_PURGE_FW | ((tag - 1) << 9));
