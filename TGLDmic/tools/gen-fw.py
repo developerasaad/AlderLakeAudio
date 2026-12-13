@@ -55,9 +55,13 @@ def main():
         if args.tgl:
             data = open(args.tgl, "rb").read()
             write_array(f, "kSofTglRi", data, args.tgl)
+        else:
+            f.write("const unsigned char kSofTglRi[] = {0};\nconst unsigned int kSofTglRiSize = 0;\n\n")
         if args.cml:
             data = open(args.cml, "rb").read()
             write_array(f, "kSofCmlRi", data, args.cml)
+        else:
+            f.write("const unsigned char kSofCmlRi[] = {0};\nconst unsigned int kSofCmlRiSize = 0;\n\n")
         if args.adl:
             data = open(args.adl, "rb").read()
             if len(data) != ADL_SIZE or hashlib.sha256(data).hexdigest() != ADL_SHA256:

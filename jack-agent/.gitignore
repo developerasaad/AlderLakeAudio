@@ -1,5 +1,0 @@
-.build/
-build/
-*.swiftmodule
-*.a
-.DS_Store

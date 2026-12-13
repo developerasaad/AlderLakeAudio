@@ -1,0 +1,11 @@
+AlderLakeAudio incorporates modified AppleALC and TGLDmic source material.
+AppleALC remains identified as AppleALC and is covered by its BSD-3-Clause
+licence in LICENSES/AppleALC-BSD-3-Clause.txt. TGLDmic remains identified as
+TGLDmic and is covered by LICENSES/TGLDmic-BSD-3-Clause.txt.
+
+The embedded sof-adl.ri firmware is Intel-signed Sound Open Firmware 2.2.0-
+57864 and is distributed unmodified under LICENSES/Intel-SOF-Firmware.txt.
+
+Lilu and MacKernelSDK are build/runtime prerequisites obtained separately at
+the revisions recorded in Dependencies.lock. They are not modified or bundled
+by this repository. AppleALC retains its upstream Lilu dependency.
