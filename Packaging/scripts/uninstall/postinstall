@@ -1,0 +1,19 @@
+#!/bin/zsh
+# Copyright (c) 2026 Asaad Khan. All rights reserved.
+set -eu
+label=com.asaadkhan.alderlakeaudio.service
+console_user=$(/usr/bin/stat -f '%Su' /dev/console 2>/dev/null || true)
+if [[ -n "$console_user" && "$console_user" != root && "$console_user" != loginwindow ]]; then
+  uid=$(/usr/bin/id -u "$console_user")
+  /bin/launchctl bootout "gui/$uid/$label" 2>/dev/null || true
+fi
+/bin/rm -f "/Library/LaunchAgents/$label.plist"
+/bin/rm -f /Library/Audio/Plug-Ins/HAL/TGLDmic.driver/Contents/MacOS/TGLDmic
+/bin/rm -f /Library/Audio/Plug-Ins/HAL/TGLDmic.driver/Contents/Info.plist
+/bin/rmdir /Library/Audio/Plug-Ins/HAL/TGLDmic.driver/Contents 2>/dev/null || true
+/bin/rmdir /Library/Audio/Plug-Ins/HAL/TGLDmic.driver 2>/dev/null || true
+/bin/rm -f '/Library/Application Support/AlderLakeAudio/audioservice'
+/bin/rm -rf '/Library/Application Support/AlderLakeAudio/LICENSES'
+/bin/rmdir '/Library/Application Support/AlderLakeAudio' 2>/dev/null || true
+/usr/sbin/pkgutil --forget com.asaadkhan.alderlakeaudio 2>/dev/null || true
+exit 0

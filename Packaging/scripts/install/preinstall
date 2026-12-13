@@ -1,0 +1,12 @@
+#!/bin/zsh
+# Copyright (c) 2026 Asaad Khan. All rights reserved.
+set -eu
+[[ "$(uname -m)" == "x86_64" ]] || { echo 'AlderLakeAudio requires Intel x86_64 macOS.' >&2; exit 1; }
+[[ "$(uname -r)" == 24.* ]] || { echo 'AlderLakeAudio supports macOS Sequoia (Darwin 24) only.' >&2; exit 1; }
+# The package carries only a userspace HAL and LaunchAgent. Refuse a clearly
+# unsupported controller before replacing project-owned userspace files.
+/usr/sbin/ioreg -rl -c IOPCIDevice 2>/dev/null | /usr/bin/grep -q '"device-id" = <c8510000>' || {
+  echo 'The required Intel Alder Lake HD Audio controller (8086:51C8) was not found.' >&2
+  exit 1
+}
+exit 0

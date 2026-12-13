@@ -1,0 +1,4 @@
+{
+  "lilu": {"url": "https://github.com/acidanthera/Lilu.git", "commit": "05001c3997eb2d7f342ebf006068702732710e37"},
+  "macKernelSDK": {"url": "https://github.com/acidanthera/MacKernelSDK.git", "commit": "3f750085caa17ec3a7880f11c11bf4f48cd6a164"}
+}
