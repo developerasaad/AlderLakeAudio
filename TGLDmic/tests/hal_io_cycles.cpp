@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: BSD-3-Clause
-// Copyright (c) 2026, TGLDmic contributors.
-// Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
+// Part of AlderLakeAudio. See LICENSE and NOTICE at the repository root.
 // closeKernel code of hal/TGLDmicDriver.cpp runs unchanged; the IOKit calls it
 // makes are redirected by the macros below to a counting fake of the TGLDmic
 // user client. After 50 StartIO/StopIO cycles (one and two clients, and every

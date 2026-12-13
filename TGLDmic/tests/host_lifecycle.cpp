@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: BSD-3-Clause
-// Copyright (c) 2026, TGLDmic contributors.
-// Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
+// Part of AlderLakeAudio. See LICENSE and NOTICE at the repository root.
 // 8.12). Drives the same Lifecycle::clientStart / clientStop templates that
 // TGLDmic::gatedStart / gatedStop run in the kext, with a recording backend in
 // place of the hardware helpers. No hardware, no kernel headers:

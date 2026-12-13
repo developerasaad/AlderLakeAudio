@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-# Copyright (c) 2026 Asaad Khan.
-# All rights reserved.
+# Derived from TGLDmic: Copyright (c) 2026, Konstantinos (labrouss) and
+# TGLDmic contributors. BSD-3-Clause; see TGLDmic/LICENSE.
+# Modifications: Copyright (c) 2026 Asaad Khan. All rights reserved.
+# See LICENSE and NOTICE at the repository root.
 """Embed the pinned Intel-signed Alder Lake SOF firmware in TGLDmic."""
 
 import argparse

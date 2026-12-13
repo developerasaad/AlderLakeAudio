@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: BSD-3-Clause
-// Copyright (c) 2026, TGLDmic contributors.
-// Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
+// Part of AlderLakeAudio. See LICENSE and NOTICE at the repository root.
 // Compiles the shared header, the kext's getInfo field derivation
 // (InterfaceInfo.hpp, the code TGLDmic::profileId / capabilityBits /
 // captureChannels / captureFrameBytes run) and the HAL-side reader

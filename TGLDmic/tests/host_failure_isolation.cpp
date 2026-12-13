@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: BSD-3-Clause
-// Copyright (c) 2026, TGLDmic contributors.
-// Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
+// Part of AlderLakeAudio. See LICENSE and NOTICE at the repository root.
 //
 // A fake register model of the shared HDA controller (BAR0, PCI config, ADSPCS)
 // stands in for the hardware, with GCAP 0x9701 (capture SD6 tag 7, loader SD15

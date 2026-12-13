@@ -1,3 +1,7 @@
+// Derived from TGLDmic: Copyright (c) 2026, Konstantinos (labrouss) and
+// TGLDmic contributors. BSD-3-Clause; see TGLDmic/LICENSE.
+// Modifications: Copyright (c) 2026 Asaad Khan. All rights reserved.
+// See LICENSE and NOTICE at the repository root.
 // TGLDmic.driver - Core Audio AudioServerPlugIn exposing the Tiger Lake DSP internal DMIC.
 //
 // Data path: TGLDmic.kext runs the SOF DSP pipeline; the DSP DMAs S32_LE 48 kHz frames into a

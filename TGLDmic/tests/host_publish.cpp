@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: BSD-3-Clause
-// Copyright (c) 2026, TGLDmic contributors.
-// Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
+// Part of AlderLakeAudio. See LICENSE and NOTICE at the repository root.
 // Covers the pure parts in hal/EnhancedAudio.hpp: the device UID per profile,
 // the device format derived from the getInfo fields, the publish decision from
 // the capability flags, and the S32 frame copy ReadInput uses. Replies are built

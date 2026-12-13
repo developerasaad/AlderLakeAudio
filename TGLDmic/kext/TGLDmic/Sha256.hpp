@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: BSD-3-Clause
-// Copyright (c) 2026, TGLDmic contributors.
-// Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
+// Part of AlderLakeAudio. See LICENSE and NOTICE at the repository root.
 // SHA-256 (FIPS 180-4), self-contained for the TGLDmic kext firmware integrity
 // DMIC_Driver embeds this small digest routine to verify the SOF firmware image
 // SHA-256 against the hash pinned in the selected hardware profile before any

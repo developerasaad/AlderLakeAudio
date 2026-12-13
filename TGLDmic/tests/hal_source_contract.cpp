@@ -1,3 +1,7 @@
+// Derived from TGLDmic: Copyright (c) 2026, Konstantinos (labrouss) and
+// TGLDmic contributors. BSD-3-Clause; see TGLDmic/LICENSE.
+// Modifications: Copyright (c) 2026 Asaad Khan. All rights reserved.
+// See LICENSE and NOTICE at the repository root.
 // Test actual HAL callbacks without hardware. Does not test coreaudiod synthesis or Siri.
 // recorded once per service; a new service is evaluated afresh.
 // persistence across a simulated coreaudiod restart) and the zero-time-stamp period (one ring).

@@ -1,6 +1,9 @@
-// SPDX-License-Identifier: BSD-3-Clause
-// Copyright (c) 2026, TGLDmic contributors.
-// Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
+// Part of AlderLakeAudio. See LICENSE and NOTICE at the repository root.
+// The IPC3 message words below are a hardware trace. They are identical to
+// the trace in TGLDmic-Enhanced AcerDmicProfile.hpp (BSD-3-Clause, Copyright
+// (c) 2026, Konstantinos (labrouss) and TGLDmic contributors); see NOTICE.
 // MSI Modern 14 C12MO (board MS-14J1): Intel Alder Lake-P cAVS 2.5 DSP, PDM DMIC.
 // profile and its gate stay byte-for-byte unchanged; this is the MSI profile that
 // sits beside it. The canonical hardware-identity predicate is tools/msi_gate.py

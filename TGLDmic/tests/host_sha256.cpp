@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: BSD-3-Clause
-// Copyright (c) 2026, TGLDmic contributors.
-// Part of TGLDmic (msi-modern14-c12mo branch); see LICENSE at the repository root.
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
+// Part of AlderLakeAudio. See LICENSE and NOTICE at the repository root.
 // Host unit test for the kext's embedded SHA-256 (Sha256.hpp) used by the
 // header the kernel uses and checks it against FIPS 180-4 known-answer vectors
 // and, when given a path, against a real firmware image.

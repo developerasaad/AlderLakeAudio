@@ -1,6 +1,6 @@
 # TGLDmic
 
-TGLDmic is the digital microphone driver used by AlderLakeAudio. It is derived from [labrouss/TGLDmic](https://github.com/labrouss/TGLDmic) through the TGLDmic-Enhanced fork, and keeps the TGLDmic name, bundle identifiers, copyright notices and BSD-3-Clause license.
+TGLDmic is the digital microphone driver used by AlderLakeAudio. It is derived from [labrouss/TGLDmic](https://github.com/labrouss/TGLDmic) through the TGLDmic-Enhanced fork, and keeps the TGLDmic name, bundle identifiers and upstream copyright notices.
 
 The kernel extension boots the Intel audio DSP with Intel-signed Sound Open Firmware, captures the two-channel digital microphone by DMA, and the CoreAudio HAL plug-in presents it as an input device.
 
@@ -28,4 +28,4 @@ The kext is installed through OpenCore and the HAL plug-in through the package. 
 
 ## License
 
-BSD 3-Clause, in `LICENSE`. The embedded firmware is Intel's and is covered by [LICENCE.Intel](firmware/LICENCE.Intel).
+The upstream TGLDmic code is BSD 3-Clause, in `LICENSE`. Files added by AlderLakeAudio and its modifications to upstream files are copyright Asaad Khan and covered by the root [LICENSE](../LICENSE); each file's header says which applies, and [NOTICE](../NOTICE) has the details. The embedded firmware is Intel's and is covered by [LICENCE.Intel](firmware/LICENCE.Intel).
