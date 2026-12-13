@@ -1,17 +1,56 @@
-AlderLakeAudio incorporates modified AppleALC and TGLDmic source material.
-AppleALC remains identified as AppleALC and is covered by its BSD-3-Clause
-licence in LICENSES/AppleALC-BSD-3-Clause.txt. TGLDmic remains identified as
-TGLDmic and is covered by LICENSES/TGLDmic-BSD-3-Clause.txt.
+AlderLakeAudio
+Copyright (c) 2026 Asaad Khan. All rights reserved.
 
-The embedded sof-adl.ri firmware is Intel-signed Sound Open Firmware 2.2.0-
-57864 and is distributed unmodified under LICENSES/Intel-SOF-Firmware.txt.
+The original AlderLakeAudio code and documentation are covered by LICENSE.
+This file records the third-party material the project includes or uses.
+The full license texts are in the LICENSES directory.
 
-Lilu and MacKernelSDK are build/runtime prerequisites obtained separately at
-the revisions recorded in Dependencies.lock. They are not modified or bundled
-by this repository. AppleALC retains its upstream Lilu dependency.
+Included, modified third-party source
+-------------------------------------
+AppleALC
+    Copyright (c) 2016-2017, vit9696. BSD-3-Clause.
+    Source: https://github.com/acidanthera/AppleALC
+    Baseline: commit ff01db21749271916d44605503499ceaa61d94b2.
+    Specialized here for the Realtek ALC256, layout 200 and the Alder Lake
+    controller. It keeps the AppleALC name and bundle identifier.
+    License text: LICENSES/AppleALC-BSD-3-Clause.txt
 
+TGLDmic
+    Copyright (c) 2026, Konstantinos (labrouss) and TGLDmic contributors.
+    BSD-3-Clause.
+    Source: https://github.com/labrouss/TGLDmic
+    Baseline: the TGLDmic-Enhanced fork, commit
+    e62f80525aa4ace3ac341df7b128c802266e5cd9
+    (https://github.com/rodrigosalesf/TGLDmic-Enhanced).
+    Specialized here for the Alder Lake digital microphone. It keeps the
+    TGLDmic name and bundle identifier.
+    License text: LICENSES/TGLDmic-BSD-3-Clause.txt
+
+Included, unmodified binary
+---------------------------
+sof-adl.ri (TGLDmic/firmware/intel/sof-adl.ri)
+    Intel-signed Sound Open Firmware 2.2.0-57864 from
+    https://github.com/thesofproject/sof-bin, embedded in TGLDmic.kext.
+    Copyright (c) 2015-2019 Intel Corporation.
+    License text: LICENSES/Intel-SOF-Firmware.txt
+
+Build prerequisites, not distributed
+------------------------------------
+Lilu and MacKernelSDK (https://github.com/acidanthera), obtained at build
+time at the commits recorded in Dependencies.lock. They are neither modified
+nor bundled. AppleALC requires Lilu at run time; it is installed separately
+through OpenCore.
+
+Other references
+----------------
 AudioService's AppleALC user-client interaction was developed with MicFix as a
-technical reference. MicFix had no declared licence at the pinned workspace
-revision. No MicFix source file or binary is distributed here. Public release
-requires a provenance review or written permission before asserting that this
-independent implementation is clear for distribution.
+technical reference. MicFix declared no license at the revision that was
+consulted. No MicFix source file or binary is included in this repository or
+in any release.
+
+Provenance
+----------
+The AppleALC and TGLDmic sources in this repository began as snapshots of the
+baseline commits above, not as clones of the upstream Git history. The
+project's own changes to those snapshots are recorded in this repository's
+Git history. Upstream copyright notices and licenses are retained unchanged.

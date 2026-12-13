@@ -102,21 +102,7 @@ jobs:
         run: |
           ./Scripts/build.sh
           version=$(tr -d '\n' < VERSION)
-          archive="release/AlderLakeAudio-${version}-Sequoia-x86_64.zip"
-          (cd release && shasum -a 256 -c "AlderLakeAudio-${version}-Sequoia-x86_64.zip.sha256")
-          workspace=$(mktemp -d)
-          ditto -x -k "$archive" "$workspace"
-          contents="$workspace/AlderLakeAudio-${version}-Sequoia-x86_64"
-          test -f "$contents/AlderLakeAudio.pkg"
-          test -f "$contents/Kexts/AppleALC.kext/Contents/MacOS/AppleALC"
-          test -f "$contents/Kexts/TGLDmic.kext/Contents/MacOS/TGLDmic"
-          test -f "$contents/RELEASE-MANIFEST.json"
-          test ! -e "$contents/Uninstall-AlderLakeAudio.pkg"
-          file "$contents/Kexts/AppleALC.kext/Contents/MacOS/AppleALC" | grep -q x86_64
-          file "$contents/Kexts/TGLDmic.kext/Contents/MacOS/TGLDmic" | grep -q x86_64
-          plutil -lint "$contents/Kexts/AppleALC.kext/Contents/Info.plist"
-          plutil -lint "$contents/Kexts/TGLDmic.kext/Contents/Info.plist"
-          pkgutil --payload-files "$contents/AlderLakeAudio.pkg" | grep -Fqx './Library/Application Support/AlderLakeAudio/uninstall.sh'
+          ./Scripts/verify-release.sh "release/AlderLakeAudio-${version}-Sequoia-x86_64.zip"
 
       - name: Upload release archive
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -180,6 +166,8 @@ jobs:
           assert manifest["version"] == version
           assert manifest["sourceCommit"] == source_sha
           assert (contents / "AlderLakeAudio.pkg").is_file()
+          assert (contents / "Uninstall.sh").is_file()
+          assert (contents / "Uninstall.sh").stat().st_mode & 0o111
           assert not (contents / "Uninstall-AlderLakeAudio.pkg").exists()
           PY
 
@@ -226,7 +214,7 @@ jobs:
           else
             gh release create "$tag" "$archive" "$checksum" --draft \
               --title "AlderLakeAudio $VERSION" \
-              --notes "$(printf 'AlderLakeAudio %s\n\nSee Installation.md in the release archive.\nThe package is unsigned and not notarized. GitHub-hosted build validation does not replace physical audio validation.' "$VERSION")"
+              --notes "$(printf 'AlderLakeAudio %s for the MSI Modern 14 C12MO on macOS Sequoia (Intel x86_64).\n\nDownload %s, verify it with the .sha256 file, and follow Installation.md inside the archive. The archive contains the OpenCore kexts, AlderLakeAudio.pkg and Uninstall.sh.\n\nThe installer package is not signed with a Developer ID and is not notarized.' "$VERSION" "$asset_name")"
           fi
 
           test "$(gh release view "$tag" --json assets --jq '.assets | length')" -eq 2

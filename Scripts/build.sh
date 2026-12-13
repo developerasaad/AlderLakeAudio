@@ -155,6 +155,8 @@ for required in \
 done
 ! grep -Fq 'Uninstall-AlderLakeAudio.pkg' "$stage/payload-files.txt"
 
+cp "$root/Packaging/uninstall.sh" "$out/Uninstall.sh"
+chmod 755 "$out/Uninstall.sh"
 cp "$root/Docs/Installation.md" "$out/Installation.md"
 cp "$root/NOTICE" "$out/NOTICE"
 cp "$root/LICENSE" "$out/LICENSE"
@@ -185,7 +187,7 @@ manifest = {
     },
     "artifacts": {},
 }
-for name in ("AlderLakeAudio.pkg", "Kexts/AppleALC.kext/Contents/MacOS/AppleALC", "Kexts/TGLDmic.kext/Contents/MacOS/TGLDmic"):
+for name in ("AlderLakeAudio.pkg", "Uninstall.sh", "Kexts/AppleALC.kext/Contents/MacOS/AppleALC", "Kexts/TGLDmic.kext/Contents/MacOS/TGLDmic"):
     artifact = destination / name
     manifest["artifacts"][name] = {"sha256": sha256(artifact)}
 pathlib.Path(destination / "RELEASE-MANIFEST.json").write_text(json.dumps(manifest, indent=2) + "\n")
@@ -193,6 +195,6 @@ PY
 
 (cd "$release_root" && ditto -c -k --keepParent "AlderLakeAudio-$version-Sequoia-x86_64" "AlderLakeAudio-$version-Sequoia-x86_64.zip")
 (cd "$release_root" && shasum -a 256 "AlderLakeAudio-$version-Sequoia-x86_64.zip" > "AlderLakeAudio-$version-Sequoia-x86_64.zip.sha256")
-(cd "$release_root" && shasum -a 256 "AlderLakeAudio-$version-Sequoia-x86_64/AlderLakeAudio.pkg" > "AlderLakeAudio-$version-Sequoia-x86_64/AlderLakeAudio.pkg.sha256")
+"$root/Scripts/verify-release.sh" "$release_root/AlderLakeAudio-$version-Sequoia-x86_64.zip"
 
 print "$out"

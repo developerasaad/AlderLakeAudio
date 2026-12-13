@@ -2,18 +2,13 @@
 
 ## 0.1.1
 
-- Added a native Distribution XML installer with welcome, license, conclusion,
-  local-system restriction, Sequoia requirement, and restart requirement.
-- Added an installed scoped removal utility and removed the separate uninstall
-  package from release output.
-- Added build-time ad-hoc signing for AudioService and release-manifest output.
-- Added version, payload, archive, and dependency-revision validation to the
-  unified build.
-- Added GitHub Actions build validation and version-tagged release publishing.
+First public release.
 
-## 0.1.0
-
-- Consolidated read-only jack observation and input routing into AudioService.
-- Restricted AppleALC resources and pin configuration to ALC256 layout 200.
-- Restricted the embedded firmware build to the pinned Alder Lake SOF image.
-- Added native macOS userspace installation and scoped removal packages.
+- Audio for the MSI Modern 14 C12MO on macOS Sequoia: internal speakers, headphones and headsets with native output switching, the internal digital microphone, the headset microphone and automatic input selection.
+- AppleALC is specialized for the Realtek ALC256 with layout 200 on the Intel Alder Lake controller (`8086:51C8`, subsystem `1462:13FE`).
+- TGLDmic is specialized for the Alder Lake digital microphone and embeds the pinned Intel-signed `sof-adl.ri` firmware.
+- AudioService is a single LaunchAgent that selects the default input from read-only codec queries.
+- Native installer with welcome, license and conclusion pages written as RTF, a macOS and hardware check, and a required restart.
+- `uninstall.sh` is installed with the package and is also included in the release archive as `Uninstall.sh`. It removes only what AlderLakeAudio installed.
+- Lilu and MacKernelSDK are fetched once at pinned revisions into `.dependencies/`, or into the location set by `ALDERLAKE_AUDIO_DEPS`.
+- GitHub Actions builds and verifies every change and publishes tagged releases with a SHA-256 checksum.

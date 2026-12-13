@@ -1,69 +1,118 @@
 # AlderLakeAudio
 
-AlderLakeAudio is a hardware-specialized macOS Sequoia audio implementation
-for Intel Alder Lake P/U HD Audio controller `8086:51C8`, PCI subsystem
-`1462:13FE`, and Realtek ALC256 codec `10EC:0256` / `1462:13FE` on x86_64.
-The validated reference board is MS-14J1 REV 1.0. This is source-available,
-not an open-source grant for project-owned code.
+Native audio for the MSI Modern 14 C12MO on macOS Sequoia, using OpenCore.
+
+AlderLakeAudio combines a specialized AppleALC, the TGLDmic digital microphone driver and a small background service. Together they provide speaker, headphone and microphone audio on an Intel Alder Lake laptop with a Realtek ALC256 codec.
+
+**[Download the latest release](https://github.com/developerasaad/AlderLakeAudio/releases/latest)**
+
+## Status and supported hardware
+
+AlderLakeAudio is **tested and working on the MSI Modern 14 C12MO running macOS Sequoia**. It is built for that one configuration and does not support Alder Lake laptops in general.
+
+| Requirement | Value |
+|---|---|
+| Computer | MSI Modern 14 C12MO (board MS-14J1) |
+| HD Audio controller | Intel Alder Lake PCH-P, PCI ID `8086:51C8`, subsystem `1462:13FE` |
+| Codec | Realtek ALC256, `10EC:0256`, subsystem `1462:13FE` |
+| Architecture | Intel x86_64 |
+| macOS | Sequoia 15.x |
+| Boot loader | OpenCore |
+
+The installer and the background service both check the controller and codec identity. They refuse to run on other hardware.
+
+## Working audio
+
+- Internal speakers
+- Headphone and headset output, with automatic switching between speakers and headphones
+- Internal digital microphone
+- Headset microphone
+- Automatic input selection: the internal microphone is used when no headset microphone is connected, and the headset microphone when one is
+
+## Installation
+
+Installation has two parts: two kernel extensions loaded by OpenCore, and one macOS installer package. Full details are in [Docs/Installation.md](Docs/Installation.md).
+
+1. Download `AlderLakeAudio-<version>-Sequoia-x86_64.zip` and its `.sha256` file from [Releases](https://github.com/developerasaad/AlderLakeAudio/releases/latest). Verify the download and extract it:
+
+   ```sh
+   shasum -a 256 -c AlderLakeAudio-<version>-Sequoia-x86_64.zip.sha256
+   ```
+
+2. Add the kernel extensions to your OpenCore EFI folder. Copy `Kexts/AppleALC.kext` and `Kexts/TGLDmic.kext` to `EFI/OC/Kexts`, then configure `config.plist`:
+
+   - `Kernel` > `Add`: load Lilu first, then `AppleALC.kext`, then `TGLDmic.kext`. Lilu is a separate download.
+   - Remove any other AppleALC, AppleALCU or VoodooHDA kext, and any other audio layout injection.
+   - `DeviceProperties` > `Add`: on the HD Audio controller (normally `PciRoot(0x0)/Pci(0x1F,0x3)`), set `layout-id` to `200` as the data value `C8000000`. The boot argument `alcid=200` is an equivalent alternative.
+   - `NVRAM` > `Add` > `7C436110-AB2A-4BBB-A880-FE41995C9F82` > `boot-args`: add `-tgldmicmsisvc`. The microphone driver stays inactive without it.
+
+   Keep a working backup EFI before changing OpenCore, then restart.
+
+3. Open `AlderLakeAudio.pkg`. The installer is not signed with an Apple Developer ID and is not notarized, so macOS blocks the first launch. Open **System Settings > Privacy & Security** and choose **Open Anyway**. Do not disable Gatekeeper or other security settings.
+
+4. Accept the license, install, and restart macOS when the installer asks.
+
+The package installs the microphone plug-in and the background service. It never changes EFI, OpenCore or macOS security settings.
+
+After the first installation, macOS may show one **Allow in the Background** notification for AlderLakeAudio. Allow it.
+
+## Updating and repairing
+
+To update, replace both kexts in your OpenCore EFI folder with the versions from the new release, run the new `AlderLakeAudio.pkg`, and restart.
+
+To repair missing or damaged userspace files, run the same release's `AlderLakeAudio.pkg` again and restart. Reinstalling does not change EFI.
+
+## Uninstallation
+
+To remove the userspace components, run this command in Terminal:
+
+```sh
+sudo "/Library/Application Support/AlderLakeAudio/uninstall.sh"
+```
+
+If the installed copy is missing, run `Uninstall.sh` from the extracted release archive instead:
+
+```sh
+sudo ./Uninstall.sh
+```
+
+Then remove the OpenCore changes yourself. The uninstaller never edits EFI.
+
+1. Delete the `AppleALC.kext` and `TGLDmic.kext` files and their `Kernel` > `Add` entries.
+2. Remove the `layout-id` value `200` and the `-tgldmicmsisvc` boot argument.
+3. Restore your previous AppleALC kext and configuration, if you had one.
+4. Restart macOS.
+
+See [Docs/Installation.md](Docs/Installation.md) for details.
+
+## Known limitations
+
+- Only the hardware in the table above is supported. Other Alder Lake systems, other codecs and other subsystem IDs are not.
+- Only macOS Sequoia is supported. Other macOS versions are not.
+- The kernel extensions require OpenCore. They are not installed by the package and cannot be loaded without it.
+- The installer package is not signed with a Developer ID and is not notarized.
+- Switching the default input device can interrupt a recording that is already in progress, for example in Voice Memos.
 
 ## Components
 
-- **AppleALC** retains AppleALC identity and supplies ALC256 layout 200, the
-  matching platform resource, pin configuration, and Alder Lake controller
-  resource.
-- **TGLDmic** retains TGLDmic identity and supplies the verified cAVS 2.5 IPC3
-  digital microphone path with pinned Intel SOF 2.2 firmware.
-- **AudioService** is one LaunchAgent executable. It observes the jack with
-  read-only AppleALC HDA verbs and passes debounced state directly to CoreAudio
-  input routing. It does not capture audio, change codec state, or manage
-  output routing.
+| Component | Role |
+|---|---|
+| [AppleALC](AppleALC/README.md) | Kernel extension. Patches AppleHDA for the ALC256 with layout 200, for speaker and headphone audio. |
+| [TGLDmic](TGLDmic/README.md) | Kernel extension and CoreAudio plug-in. Captures the internal digital microphone through the Intel DSP, using Intel's signed Sound Open Firmware. |
+| AudioService | Background service. Detects the headset microphone with read-only codec queries and selects the default input. It does not capture or modify audio. |
 
-AppleHDA continues to own native speaker/headphone switching. TGLDmic continues
-to own digital microphone capture.
+[Docs/Architecture.md](Docs/Architecture.md) describes how the parts interact.
 
-## Validated functionality
+## Building from source
 
-The target hardware has validated internal speaker playback, headphone
-playback, native output switching, internal digital microphone capture,
-headset microphone capture, and automatic input routing. The classifier uses
-bounded read-only pin sense, so unconfirmed microphone presence is never
-reported as a confirmed headset microphone.
+Most users should install the official release. Build requirements, dependency handling and the release process are in [Docs/Building.md](Docs/Building.md).
 
-TRS classification, sleep/wake, Bluetooth and USB coexistence, and active
-Voice Memos recording during default-input changes remain areas for focused
-hardware validation. Changing the default input can interrupt an active Voice
-Memos recording.
+## Acknowledgements and licensing
 
-## Install and build
+AlderLakeAudio builds on the work of others:
 
-Install the OpenCore kexts separately, then use the single native
-`AlderLakeAudio.pkg` userspace installer. It presents license terms and requires
-a restart. The installer never modifies EFI. See [Installation](Docs/Installation.md).
+- [AppleALC](https://github.com/acidanthera/AppleALC), [Lilu](https://github.com/acidanthera/Lilu) and [MacKernelSDK](https://github.com/acidanthera/MacKernelSDK) by vit9696 and the Acidanthera contributors.
+- [TGLDmic](https://github.com/labrouss/TGLDmic) by Konstantinos (labrouss) and contributors, and the Enhanced fork it was derived from.
+- [Sound Open Firmware](https://github.com/thesofproject/sof-bin) by Intel and the SOF community.
 
-Build on Intel macOS Sequoia with the selected Xcode toolchain:
-
-```sh
-./Scripts/build.sh
-```
-
-Dependencies are resolved once into `.dependencies/` by default. Set
-`ALDERLAKE_AUDIO_DEPS` to override that location. AppleALC, Lilu,
-and TGLDmic all consume the same pinned MacKernelSDK checkout. The build does
-not place SDK copies or dependency symlinks inside component directories.
-
-Pull requests and ordinary source pushes build and validate without publishing.
-A version increase committed to `main` is the automatic release signal: the
-workflow creates `v<VERSION>` against the exact validated commit and publishes
-the archive and checksum. To publish an existing unpublished version, use the
-**Build and release** workflow’s manual dispatch form and enable publication.
-
-The workflow refuses an existing published release or a tag pointing to another
-commit. An interrupted draft may be repaired only when its tag points to the
-validated commit. GitHub-hosted builds do not replace physical audio validation.
-
-## Licensing
-
-Official compiled releases may be installed and used for personal,
-non-commercial use. Project-owned source remains reserved to Asaad Khan.
-AppleALC, TGLDmic, and firmware remain subject to their respective terms. See
-[LICENSE](LICENSE), [NOTICE](NOTICE), and [LICENSES](LICENSES/).
+Official compiled releases may be installed and used for personal, non-commercial use. The original source code and documentation of this project are copyright (c) 2026 Asaad Khan, all rights reserved. AppleALC, TGLDmic and the Intel firmware keep their own licenses. See [LICENSE](LICENSE), [NOTICE](NOTICE) and [LICENSES](LICENSES/).
