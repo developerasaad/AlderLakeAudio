@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Asaad Khan.
 // All rights reserved.
 // Part of AlderLakeAudio. See LICENSE and NOTICE at the repository root.
-// 9.3, 9.4, 9.9; evidence/hda-resource-audit.md section 5). Covers GCAP
+// Host test of HdaAccess.hpp, the rules for sharing the HDA controller with
+// AppleHDA (the DMIC-safe set; audit items K1-K13). Covers GCAP
 // decoding, the fixed MSI descriptor selection (no fallback), the single-bit
 // RMW helpers and the BAR0 / PCI config / BAR4 write guard. No hardware:
 //   c++ -std=c++17 -Wall -Wextra -Werror -Ikext/TGLDmic tests/host_hda_access.cpp -o /tmp/host_hda_access
