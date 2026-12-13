@@ -125,7 +125,6 @@ constexpr uint32_t firBLengthTaps    = 233;      // FIR_B active length
 // the hardware analysis (the extracted file is not part of this repository).
 // The IPC3 path below does not use it: with IPC3 the firmware computes the
 // PDM/FIR setup from DAI_CONFIG itself.
-constexpr const char *pdmDaiBlobFile   = "evidence/ep0/ep0-format-config.bin";
 constexpr uint32_t    pdmDaiBlobBytes  = 3048;
 constexpr const char *pdmDaiBlobSha256 =
     "db1885ab2687aa0237eaecd1d7015945b067e96c4ce3901ed6d9cb432c341cd6";

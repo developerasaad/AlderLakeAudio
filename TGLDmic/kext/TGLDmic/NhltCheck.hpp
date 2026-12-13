@@ -9,11 +9,10 @@
 // fallback: when the ACPI table exists it is used even if it fails
 // validation, so a registry-injected blob can never replace a real table.
 //
-// Header validation follows tools/nhlt.py parse_nhlt(strict=True) (header
-// length checked before the checksum, whole-table byte sum 0 mod 256) plus the
-// "NHLT" signature check of tools/parse-nhlt.py. The kernel buffer may be
-// longer than the table, so the declared length must fit inside it and the
-// table is the declared span; tools/nhlt.py's file is exactly that span.
+// Header validation: the "NHLT" signature (as tools/parse-nhlt.py checks it),
+// the header length checked before the checksum, and a whole-table byte sum of
+// 0 mod 256. The kernel buffer may be longer than the table, so the declared
+// length must fit inside it and the table is the declared span.
 #pragma once
 #include <stdint.h>
 #include "EnhancedChecks.hpp"
@@ -58,7 +57,7 @@ inline Header validateHeader(const uint8_t *d, uint32_t bufLen, uint32_t *tableL
 }
 
 // Walk a whole NHLT table (n == header length) using the field layout of
-// tools/nhlt.py: 36-byte ACPI header, endpoint_count at offset 36, endpoints
+// Linux include/sound/intel-nhlt.h: 36-byte ACPI header, endpoint_count at offset 36, endpoints
 // from offset 37 (struct nhlt_endpoint "<IBBHHHIBBB", 19 bytes; caps u32 size
 // + blob; formats_count u8; per format a 40-byte wav_fmt_ext + u32 config size
 // + blob). True iff a PDM capture endpoint matches the MSI EP0 identity

@@ -12,17 +12,17 @@ This version supports one configuration:
 - cAVS 2.5 DSP, two-channel PDM microphone, IPC3 firmware `sof-adl.ri` (Sound Open Firmware 2.2.0-57864)
 - macOS Sequoia on x86_64
 
-The kext checks the controller identity and the microphone topology and does nothing on other hardware. It captures only when the boot argument `-tgldmicmsisvc` is set.
+The kext matches only the controller `8086:51C8`. It then checks the PCI subsystem, the pinned firmware and the NHLT microphone endpoint, and does nothing on other hardware. It captures only when the boot argument `-tgldmicmsisvc` is set; without it, a matched board gets a read-only register observer. The upstream Tiger Lake, Comet Lake and Acer Aspire 5 code paths are removed.
 
 ## Layout
 
 | Path | Content |
 |---|---|
 | `kext/` | Kernel extension, built with `make` |
-| `hal/` | CoreAudio HAL plug-in, installed by `AlderLakeAudio.pkg`; `tgldmic-probe` is a command-line diagnostic tool |
+| `hal/` | CoreAudio HAL plug-in, installed by `AlderLakeAudio.pkg` |
 | `firmware/` | The pinned firmware; see [firmware/README.md](firmware/README.md) |
-| `tests/` | Python and C++ host tests |
-| `tools/` | Helper scripts, including `gen-fw.py`, which embeds the firmware |
+| `tests/` | Python and C++ host tests; `tests/run-host-tests.sh` compiles and runs the C++ tests |
+| `tools/` | `gen-fw.py` embeds the firmware, `verify-adl-firmware.py` checks it, `parse-nhlt.py` reads the NHLT, `list-audio-devices.py` lists CoreAudio devices, `set-version.sh` sets the version |
 
 The kext is installed through OpenCore and the HAL plug-in through the package. See [Docs/Installation.md](../Docs/Installation.md) and [Docs/Building.md](../Docs/Building.md).
 

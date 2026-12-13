@@ -5,10 +5,10 @@
 
 1. Compiles tests/host_sha256.cpp (the kext's embedded Sha256.hpp) with the CLT
    compiler and runs the FIPS 180-4 known-answer self-check.
-2. If the pinned sof-adl.ri is present, hashes it through the kernel code path
+2. Hashes the pinned firmware/intel/sof-adl.ri through the kernel code path
    and asserts it produces 294e5a51... (the hash the driver verifies at boot).
 3. Confirms gen-fw.py embeds the pinned SHA-256/size and verify-adl-firmware.py
-   --embedded accepts the generated array against the manifest hash.
+   --embedded accepts the generated array against the pinned hash.
 """
 import hashlib
 import importlib.util
@@ -20,7 +20,6 @@ import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-WORKSPACE = ROOT.parents[1]            # repository root
 PINNED_SHA = "294e5a51b1d3fc4ceda57780927c2a2ec95bb5d23477f879a9fb648c6c01cb30"
 PINNED_SIZE = 525056
 
@@ -37,23 +36,8 @@ def find_compiler():
 
 
 def find_sof_adl():
-    for cand in (
-        WORKSPACE / "firmware/sof-adl.ri",
-        ROOT / "firmware/sof-adl.ri",
-        ROOT / "firmware/intel/sof-adl.ri",
-    ):
-        if cand.is_file():
-            return cand
-    return None
-
-
-def find_manifest():
-    for cand in (WORKSPACE / "firmware/manifest.json", ROOT / "firmware/manifest.json"):
-        if cand.is_file():
-            return cand
-    return None
-
-
+    # The pinned image is part of the repository.
+    return ROOT / "firmware/intel/sof-adl.ri"
 class Sha256HostTests(unittest.TestCase):
     def test_kernel_sha256_against_firmware(self):
         cxx = find_compiler()
@@ -73,6 +57,7 @@ class Sha256HostTests(unittest.TestCase):
             # Hash the real pinned firmware through the kernel code and assert it
             # matches the hash the driver verifies at boot.
             sof = find_sof_adl()
+            self.assertTrue(sof.is_file(), sof)
             if sof:
                 res = subprocess.run([str(binp), str(sof), PINNED_SHA],
                                      capture_output=True, text=True)
@@ -84,8 +69,7 @@ class Sha256HostTests(unittest.TestCase):
 
     def test_gen_fw_embeds_pinned_hash_and_verify_embedded(self):
         sof = find_sof_adl()
-        if not sof:
-            self.skipTest("pinned sof-adl.ri not present")
+        self.assertTrue(sof.is_file(), sof)
         with tempfile.TemporaryDirectory() as tmp:
             out_c = pathlib.Path(tmp) / "Firmware.c"
             subprocess.run([sys.executable, str(ROOT / "tools/gen-fw.py"),
@@ -98,18 +82,9 @@ class Sha256HostTests(unittest.TestCase):
             digest = vfy.verify_embedded(out_c, PINNED_SHA, PINNED_SIZE)
             self.assertEqual(digest, PINNED_SHA)
 
-            # ...and against the firmware manifest.json if present.
-            man = find_manifest()
-            if man:
-                sha, size = vfy.manifest_sha(man)
-                self.assertEqual(sha, PINNED_SHA)
-                self.assertEqual(size, PINNED_SIZE)
-                self.assertEqual(vfy.verify_embedded(out_c, sha, size), sha)
-
     def test_verify_embedded_rejects_tampered_array(self):
         sof = find_sof_adl()
-        if not sof:
-            self.skipTest("pinned sof-adl.ri not present")
+        self.assertTrue(sof.is_file(), sof)
         with tempfile.TemporaryDirectory() as tmp:
             out_c = pathlib.Path(tmp) / "Firmware.c"
             subprocess.run([sys.executable, str(ROOT / "tools/gen-fw.py"),

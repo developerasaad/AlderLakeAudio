@@ -128,9 +128,9 @@ static uint32_t registryId16(IOService *p, const char *key) {
     return 0xFFFFu;   // absent / unknown
 }
 
-// The NHLT header validation, the EP0 walk (tools/nhlt.py layout) and the
-// ACPI-before-registry source rule are pure and host-tested: NhltCheck.hpp,
-// tests/host_nhlt.cpp (real MSI NHLT.bin and corrupted copies).
+// The NHLT header validation, the EP0 walk and the ACPI-before-registry
+// source rule are pure and host-tested: NhltCheck.hpp, tests/host_nhlt.cpp
+// (the real MSI NHLT and corrupted copies).
 
 // Primary NHLT source: the kernel's ACPI tables. macOS does not publish ACPI
 // Tables" and the earlier registry-only lookup found nothing on the MSI).
