@@ -46,16 +46,21 @@ Build on Intel macOS Sequoia with the selected Xcode toolchain:
 ./Scripts/build.sh
 ```
 
-Pull requests, ordinary pushes to `main`, and manual build dispatches compile,
-validate, and upload workflow artifacts only. To publish a release, use the
-**Build and release** workflow’s manual dispatch form, enable publication, and
-enter the exact value from `VERSION`. The workflow validates that the selected
-commit belongs to `main`, builds that exact commit, creates `v<version>` against
-the verified commit, and publishes the archive and SHA-256 checksum. It refuses
-an existing release or a tag pointing to a different commit.
+Dependencies are resolved once into `.dependencies/` by default. Set
+`ALDERLAKE_AUDIO_DEPS` to override that location. AppleALC, Lilu,
+and TGLDmic all consume the same pinned MacKernelSDK checkout. The build does
+not place SDK copies or dependency symlinks inside component directories.
 
-Version-tagged workflow runs use the same validation and publication path.
-GitHub-hosted builds do not replace physical audio validation.
+Pull requests and ordinary source pushes build and validate without publishing.
+A version increase committed to `main` is the automatic release signal: the
+workflow creates `v<VERSION>` against the exact validated commit and publishes
+the archive and checksum. To publish an existing unpublished version, use the
+**Build and release** workflow’s manual dispatch form and enable publication.
+The version input must match `VERSION` when supplied.
+
+The workflow refuses an existing published release or a tag pointing to another
+commit. An interrupted draft may be repaired only when its tag points to the
+validated commit. GitHub-hosted builds do not replace physical audio validation.
 
 ## Licensing
 

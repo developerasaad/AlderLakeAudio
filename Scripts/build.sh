@@ -19,7 +19,9 @@ service_source="$root/AudioService/Sources/audioservice/ProjectVersion.swift"
 service_binary="$root/AudioService/.build/x86_64-apple-macosx/release/audioservice"
 component_pkg="$packages/AlderLakeAudio-component.pkg"
 product_pkg="$out/AlderLakeAudio.pkg"
-
+lilu_kext=""
+applealc_dependency_settings=()
+lilu_dependency_settings=()
 require_tool() {
     command -v "$1" >/dev/null 2>&1 || { print -u2 "Required tool not found: $1"; exit 1; }
 }
@@ -37,20 +39,42 @@ expected_version_source="let audioServiceVersion = \"$version\""
     exit 1
 }
 
+/bin/mkdir -p "$deps"
+deps=$(cd "$deps" && pwd)
+lilu_kext="$deps/Lilu/build/Debug/Lilu.kext"
+applealc_dependency_settings=(
+    ALDERLAKE_DEPS_ROOT="$deps"
+    MAC_KERNEL_SDK_ROOT="$deps/MacKernelSDK"
+    LILU_KEXT_ROOT="$lilu_kext"
+)
+lilu_dependency_settings=(
+    MAC_KERNEL_SDK_ROOT="$deps/MacKernelSDK"
+    KERNEL_EXTENSION_HEADER_SEARCH_PATHS="$deps/MacKernelSDK/Headers"
+    KERNEL_FRAMEWORK_HEADERS="$deps/MacKernelSDK/Headers"
+    "LIBRARY_SEARCH_PATHS=\$(inherited) $deps/MacKernelSDK/Library/universal"
+)
+[[ ! -e "$root/AppleALC/MacKernelSDK" && ! -e "$root/AppleALC/Lilu.kext" && ! -e "$deps/Lilu/MacKernelSDK" ]] || {
+    print -u2 'Component-local dependency paths must be removed before the build.'
+    exit 1
+}
+[[ ! -e "$deps/Lilu/.git" || ! -e "$deps/Lilu/MacKernelSDK" ]] || {
+    print -u2 'Lilu dependency source tree contains a local MacKernelSDK path.'
+    exit 1
+}
+
 rm -rf "$out" "$stage" "$packages"
-mkdir -p "$out/Kexts" "$packages" \
+/bin/mkdir -p "$out/Kexts" "$packages" \
     "$stage/root/Library/Audio/Plug-Ins/HAL" \
     "$stage/root/Library/Application Support/AlderLakeAudio" \
     "$stage/root/Library/LaunchAgents"
 
-ln -sfn "$deps/MacKernelSDK" "$root/AppleALC/MacKernelSDK"
-ln -sfn "$deps/MacKernelSDK" "$deps/Lilu/MacKernelSDK"
-if [[ ! -f "$root/AppleALC/Lilu.kext/Contents/Resources/Headers/kern_api.hpp" ]]; then
-    (cd "$deps/Lilu" && xcodebuild -configuration Debug -arch x86_64 -jobs 1)
-    cp -R "$deps/Lilu/build/Debug/Lilu.kext" "$root/AppleALC/Lilu.kext"
-fi
+(cd "$deps/Lilu" && xcodebuild -configuration Debug -arch x86_64 -jobs 1 "${lilu_dependency_settings[@]}")
+[[ -f "$lilu_kext/Contents/Resources/Headers/kern_api.hpp" && -f "$lilu_kext/Contents/Resources/Library/plugin_start.cpp" ]] || {
+    print -u2 'Lilu development resources were not produced in the dependency directory.'
+    exit 1
+}
 
-(cd "$root/AppleALC" && bash Tools/zlib_pack.command && xcodebuild -configuration Release -arch x86_64 -jobs 1)
+(cd "$root/AppleALC" && bash Tools/zlib_pack.command && xcodebuild -configuration Release -arch x86_64 -jobs 1 "${applealc_dependency_settings[@]}")
 make -C "$root/TGLDmic/kext" clean
 make -C "$root/TGLDmic/kext" SDK="$deps/MacKernelSDK" FW_ADL="$root/TGLDmic/firmware/intel/sof-adl.ri"
 make -C "$root/TGLDmic/hal" clean

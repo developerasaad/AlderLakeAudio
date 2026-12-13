@@ -1,17 +1,18 @@
 # Build TGLDmic.kext on macOS (Xcode CLT). make SDK=/path/to/MacKernelSDK
-SDK     ?= $(CURDIR)/../MacKernelSDK
+DEPS    ?= $(CURDIR)/../../.dependencies
+SDK     ?= $(DEPS)/MacKernelSDK
 # The supported Intel-signed Alder Lake SOF 2.2 image is mandatory.
 FW_ADL   ?= ../firmware/intel/sof-adl.ri
-FW_ADL_ARG = --adl $(FW_ADL)
+FW_ADL_ARG = --adl "$(FW_ADL)"
 OBJS     = build/TGLDmic.o build/DspBoot.o build/Capture.o build/TGLDmicUserClient.o build/Firmware.o build/kmod_info.o
 OUT      = build/TGLDmic.kext
 ARCH     = -arch x86_64 -mmacosx-version-min=10.15
 CXXFLAGS = $(ARCH) -std=gnu++17 -O2 -Wall -Wno-unused-private-field \
-           -nostdinc -isystem $(SDK)/Headers -mkernel -fapple-kext -fno-rtti -fno-exceptions \
+           -nostdinc -isystem "$(SDK)/Headers" -mkernel -fapple-kext -fno-rtti -fno-exceptions \
            -fno-builtin -fno-common -DKERNEL -DKERNEL_PRIVATE -DDRIVER_PRIVATE -DAPPLE -DNeXT -ITGLDmic
-CFLAGS   = $(ARCH) -std=gnu11 -O2 -nostdinc -isystem $(SDK)/Headers -mkernel -fno-builtin -fno-common -DKERNEL
+CFLAGS   = $(ARCH) -std=gnu11 -O2 -nostdinc -isystem "$(SDK)/Headers" -mkernel -fno-builtin -fno-common -DKERNEL
 CCKEXT   = $(shell clang -print-resource-dir)/lib/darwin/libclang_rt.cc_kext.a
-LDFLAGS  = $(ARCH) -nostdlib -Xlinker -kext -Xlinker -export_dynamic -L$(SDK)/Library/x86_64 -lkmod \
+LDFLAGS  = $(ARCH) -nostdlib -Xlinker -kext -Xlinker -export_dynamic -L"$(SDK)/Library/x86_64" -lkmod \
            $(wildcard $(CCKEXT))
 
 all: $(OUT)

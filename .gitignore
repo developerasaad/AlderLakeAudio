@@ -11,7 +11,5 @@ staging/
 *.tar.gz
 *.sha256
 .dependencies/
-AppleALC/Lilu.kext/
-AppleALC/MacKernelSDK
 release/
 Validation/
