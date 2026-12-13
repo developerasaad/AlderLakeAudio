@@ -1,7 +1,19 @@
+# Copyright (c) 2026 Asaad Khan.
+# All rights reserved.
 name: Build and release
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Create the version tag and publish the validated release.
+        required: true
+        default: false
+        type: boolean
+      version:
+        description: Release version to publish; must match VERSION when publish is enabled.
+        required: false
+        type: string
   pull_request:
     branches: [main]
   push:
@@ -12,15 +24,48 @@ permissions:
   contents: read
 
 concurrency:
-  group: alderlakeaudio-${{ github.workflow }}-${{ github.ref }}
+  group: alderlakeaudio-build-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   build:
     runs-on: macos-15-intel
+    outputs:
+      publish: ${{ steps.release-input.outputs.publish }}
+      version: ${{ steps.release-input.outputs.version }}
+      source_sha: ${{ steps.release-input.outputs.source_sha }}
     steps:
       - name: Check out source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+
+      - name: Validate release input and source revision
+        id: release-input
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(tr -d '\n' < VERSION)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          source_sha=$(git rev-parse HEAD)
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$source_sha" origin/main
+
+          publish=false
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.publish }}" == "true" ]]; then
+            [[ "${{ inputs.version }}" == "$version" ]]
+            publish=true
+          elif [[ "${{ github.ref_type }}" == "tag" ]]; then
+            [[ "${GITHUB_REF_NAME}" == "v${version}" ]]
+            publish=true
+          fi
+
+          {
+            echo "publish=$publish"
+            echo "version=$version"
+            echo "source_sha=$source_sha"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Select Xcode 16.3
         run: |
@@ -35,7 +80,6 @@ jobs:
           ./Scripts/build.sh
           version=$(tr -d '\n' < VERSION)
           archive="release/AlderLakeAudio-${version}-Sequoia-x86_64.zip"
-          checksum="${archive}.sha256"
           (cd release && shasum -a 256 -c "AlderLakeAudio-${version}-Sequoia-x86_64.zip.sha256")
           workspace=$(mktemp -d)
           ditto -x -k "$archive" "$workspace"
@@ -61,19 +105,20 @@ jobs:
             release/AlderLakeAudio-*-Sequoia-x86_64.zip.sha256
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: needs.build.outputs.publish == 'true'
     needs: build
     runs-on: ubuntu-24.04
+    concurrency:
+      group: alderlakeaudio-release-${{ needs.build.outputs.version }}
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
-      - name: Check out tagged source
+      - name: Check out the verified source revision
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-
-      - name: Verify tag version
-        run: |
-          version=$(tr -d '\n' < VERSION)
-          test "${GITHUB_REF_NAME}" = "v${version}"
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.build.outputs.source_sha }}
 
       - name: Download validated release archive
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -81,19 +126,39 @@ jobs:
           name: AlderLakeAudio-release
           path: release
 
-      - name: Validate assets and publish draft release
+      - name: Create tag and publish release
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+          SOURCE_SHA: ${{ needs.build.outputs.source_sha }}
+        shell: bash
         run: |
-          version=$(tr -d '\n' < VERSION)
-          tag="v${version}"
-          archive="release/AlderLakeAudio-${version}-Sequoia-x86_64.zip"
+          set -euo pipefail
+          tag="v${VERSION}"
+          archive="release/AlderLakeAudio-${VERSION}-Sequoia-x86_64.zip"
           checksum="${archive}.sha256"
-          (cd release && shasum -a 256 -c "AlderLakeAudio-${version}-Sequoia-x86_64.zip.sha256")
+          [[ "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]]
+          git fetch --tags origin main
+          git merge-base --is-ancestor "$SOURCE_SHA" origin/main
+          (cd release && shasum -a 256 -c "AlderLakeAudio-${VERSION}-Sequoia-x86_64.zip.sha256")
+
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "A release already exists for $tag" >&2
             exit 1
           fi
-          gh release create "$tag" "$archive" "$checksum" --draft --title "AlderLakeAudio ${version}" --notes "AlderLakeAudio ${version}\n\nSee Installation.md in the release archive. GitHub-hosted build validation does not replace physical audio validation."
+
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            [[ "$(git rev-list -n1 "$tag")" == "$SOURCE_SHA" ]] || {
+              echo "Existing tag $tag points at a different commit" >&2
+              exit 1
+            }
+          else
+            git tag -a "$tag" "$SOURCE_SHA" -m "AlderLakeAudio $VERSION"
+            git push origin "refs/tags/$tag"
+          fi
+
+          gh release create "$tag" "$archive" "$checksum" --draft \
+            --title "AlderLakeAudio $VERSION" \
+            --notes "AlderLakeAudio $VERSION\n\nSee Installation.md in the release archive. GitHub-hosted build validation does not replace physical audio validation."
           test "$(gh release view "$tag" --json assets --jq '.assets | length')" -eq 2
           gh release edit "$tag" --draft=false
