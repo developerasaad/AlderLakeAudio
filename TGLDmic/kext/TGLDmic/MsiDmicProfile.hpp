@@ -78,6 +78,13 @@ constexpr uint16_t nhltVendorId = 0x8086;   // Intel
 constexpr uint16_t nhltDeviceId = 0xAE20;   // MSI EP0 PDM device id
 constexpr uint32_t nhltSubsystemId = 0x13FE1462; // EP0 ssid
 constexpr uint8_t  nhltDirection = 1;       // capture
+// SHA-256 of the MSI NHLT captured on Linux (/sys/firmware/acpi/tables/NHLT,
+// evidence/msi-hackintosh-diagnostics-20261211-2144/04-acpi/NHLT.bin, 3918
+// bytes). Reported in the registry (NhltSha256MatchesLinuxCapture), NOT a gate
+// factor: a firmware update may change the table bytes.
+constexpr uint32_t nhltLinuxBytes = 3918;
+constexpr const char *nhltLinuxSha256 =
+    "5add6f668a6ffe49647b6db3d8706133e50f52c4be98a69fdf958854fa0fbaac";
 
 // --- Packed PCI identity (matches EnhancedChecks.hpp msiBootCandidate) -------
 // configRead32(0x00) == 0x51c88086 (device 0x51C8 << 16 | vendor 0x8086);
