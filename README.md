@@ -24,10 +24,10 @@ The installer and the background service both check the controller and codec ide
 ## Working audio
 
 - Internal speakers
-- Headphone and headset output, with automatic switching between speakers and headphones
+- 3.5 mm jack output, with native switching between the speakers and the jack
 - Internal digital microphone
-- Headset microphone
-- Automatic input selection: the internal microphone is used when no headset microphone is connected, and the headset microphone when one is
+- Headset microphone on the 3.5 mm jack
+- Automatic input selection: the headset microphone when one is detected on the jack, otherwise the internal microphone
 
 ## Installation
 
@@ -92,6 +92,7 @@ See [Docs/Installation.md](Docs/Installation.md) for details.
 - The kernel extensions require OpenCore. They are not installed by the package and cannot be loaded without it.
 - The installer package is not signed with a Developer ID and is not notarized.
 - Switching the default input device can interrupt a recording that is already in progress, for example in Voice Memos.
+- The 3.5 mm jack has been tested only with wired earphones that include a microphone. Headphones without a microphone, standalone microphones and other headsets have not been tested.
 
 ## Components
 

@@ -65,7 +65,7 @@ If TGLDmic is not loaded when you install, the installer continues and stages th
 
 ### 3. Check the result
 
-After the restart, **System Settings > Sound** shows the internal speakers and microphone. Plugging in a headset switches the output to it, and the input follows the headset microphone.
+After the restart, **System Settings > Sound** shows the internal speakers and microphone. With wired earphones that include a microphone, the tested accessory, plugging them into the 3.5 mm jack switches the output to the jack and the default input to the headset microphone. Unplugging them returns the output to the speakers and the input to the internal microphone.
 
 After the first installation or an update, macOS may show one **Allow in the Background** notification for AlderLakeAudio. Allow it. If a notification repeats on every boot without an installation or update, collect the output of `sudo sfltool dumpbtm` and open an issue.
 
