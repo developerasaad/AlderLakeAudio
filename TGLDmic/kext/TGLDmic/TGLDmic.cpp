@@ -3,8 +3,11 @@
 #include "EnhancedChecks.hpp"
 #include "MsiDmicProfile.hpp"
 #include "Lifecycle.hpp"
+#include "NhltCheck.hpp"
 #include "TGLDmicShared.h"
 #include <IOKit/IOLib.h>
+#include <IOKit/acpi/IOACPIPlatformExpert.h>
+#include <IOKit/acpi/IOACPIPlatformDevice.h>
 #include <libkern/version.h>
 #include <kern/clock.h>
 
@@ -138,60 +141,45 @@ static uint32_t registryId16(IOService *p, const char *key) {
     return 0xFFFFu;   // absent / unknown
 }
 
-// Parse an NHLT ACPI blob using the exact field layout of tools/nhlt.py
-// (struct nhlt_endpoint "<IBBHHHIBBB">, struct wav_fmt_ext 40 bytes) and return
-// true iff it carries a PDM capture endpoint matching the MSI EP0 identity
-// (Enhanced::msiNhltEp0Match). Fully bounds-checked: every field is validated
-// against both the table end and the endpoint end before it is read.
-static bool nhltHasMsiEp0(const uint8_t *d, uint32_t n) {
-    if (!d || n < 37u) return false;                   // 36-byte ACPI header + endpoint_count
-    uint32_t declared = 0; memcpy(&declared, d + 4, 4); // acpi_table_header.length
-    if (declared != n) return false;
-    uint8_t count = d[36];
-    uint32_t off = 37u;
-    for (uint8_t i = 0; i < count; i++) {
-        if (off + 19u > n) return false;               // nhlt_endpoint fixed prefix
-        uint32_t epLen = 0; memcpy(&epLen, d + off, 4);
-        if (epLen < 19u || (uint64_t)off + epLen > n) return false;
-        uint32_t epEnd = off + epLen;
-        uint8_t  linkType  = d[off + 4];
-        uint16_t vendorId = 0; memcpy(&vendorId, d + off + 6, 2);
-        uint16_t deviceId = 0; memcpy(&deviceId, d + off + 8, 2);
-        uint8_t  direction = d[off + 17];
-        uint32_t p = off + 19u;
-        if (p + 4u > epEnd) return false;              // endpoint caps size
-        uint32_t capSize = 0; memcpy(&capSize, d + p, 4); p += 4u;
-        if ((uint64_t)p + capSize > epEnd) return false; p += capSize;
-        if (p + 1u > epEnd) return false;              // formats count
-        uint8_t fmtCount = d[p]; p += 1u;
-        for (uint8_t j = 0; j < fmtCount; j++) {
-            if (p + 40u > epEnd) return false;         // wav_fmt_ext (18 + 22)
-            uint16_t channels = 0; memcpy(&channels, d + p + 2, 2);
-            uint32_t sps = 0; memcpy(&sps, d + p + 4, 4);
-            uint32_t cfgAt = p + 40u;
-            if (cfgAt + 4u > epEnd) return false;      // format config size
-            uint32_t cfgSize = 0; memcpy(&cfgSize, d + cfgAt, 4);
-            uint32_t next = cfgAt + 4u + cfgSize;
-            if ((uint64_t)next > epEnd) return false;
-            if (Enhanced::msiNhltEp0Match(linkType, vendorId, deviceId, direction, channels, sps))
-                return true;
-            p = next;
-        }
-        off = epEnd;
-    }
-    return false;
+// The NHLT header validation, the EP0 walk (tools/nhlt.py layout) and the
+// ACPI-before-registry source rule are pure and host-tested: NhltCheck.hpp,
+// tests/host_nhlt.cpp (real MSI NHLT.bin and corrupted copies).
+
+// Primary NHLT source: the kernel's ACPI tables. macOS does not publish ACPI
+// tables in the IORegistry (task 8.3 hardware fix: `ioreg -a -l` has no "ACPI
+// Tables" and the earlier registry-only lookup found nothing on the MSI).
+// IOACPIPlatformExpert::getACPITableData is protected in the SDK header
+// (IOKit/acpi/IOACPIPlatformExpert.h); the public entry point is
+// IOACPIPlatformDevice::getACPITableData, which IOACPIFamily implements as
+// `return _platform->getACPITableData(tableName, tableInstance);`. So: confirm
+// the platform expert is an IOACPIPlatformExpert, then ask the PCI device's
+// ACPI companion (its "acpi-device" property; HDEF -> _SB.PC00.HDAS on the
+// MSI), else the nearest IOACPIPlatformDevice provider (PC00).
+//
+// Reference: the getter returns `const OSData *` that the caller does not own
+// (no copy/create in the name, no release in IOACPIFamily). We take our own
+// reference for the time we read it and the caller releases that one.
+static const OSData *copyAcpiNhlt(IOService *pci) {
+    if (!pci || !OSDynamicCast(IOACPIPlatformExpert, IOService::getPlatform())) return nullptr;
+    IOACPIPlatformDevice *acpi = OSDynamicCast(IOACPIPlatformDevice, pci->getProperty("acpi-device"));
+    for (IOService *s = pci->getProvider(); !acpi && s; s = s->getProvider())
+        acpi = OSDynamicCast(IOACPIPlatformDevice, s);
+    if (!acpi) return nullptr;
+    acpi->retain();
+    const OSData *table = acpi->getACPITableData("NHLT", 0);
+    if (table) table->retain();
+    acpi->release();
+    return table;
 }
 
-// Best-effort NHLT acquisition: look for an "NHLT" data property on the PCI
-// device and its ancestors (e.g. its ACPI companion / HDAS node). The NHLT ACPI
-// table identity on the MSI board must be confirmed on hardware (task 15); the
-// parse + match above mirror tools/nhlt.py exactly. If no NHLT is found the MSI
-// gate cannot pass, so the driver stays an observer (Requirement 7.4).
-static OSData *findNhlt(IOService *start) {
+// Secondary NHLT source: an "NHLT"/"nhlt" data property on the PCI device or
+// its providers (e.g. injected by a bootloader). Used only when the kernel has
+// no NHLT table (NhltCheck::select). Returns a retained reference or null.
+static const OSData *copyRegistryNhlt(IOService *start) {
     static const char *keys[] = { "NHLT", "nhlt" };
     for (IOService *s = start; s; s = s->getProvider())
         for (auto k : keys)
-            if (auto blob = OSDynamicCast(OSData, s->getProperty(k))) return blob;
+            if (auto blob = OSDynamicCast(OSData, s->getProperty(k))) { blob->retain(); return blob; }
     return nullptr;
 }
 
@@ -223,11 +211,38 @@ bool TGLDmic::matchMsiProfile() {
     bool msiPci = Enhanced::msiBootCandidate(hwVendorDevice, hwSubsystem, kSofAdlRiSize, msiOptedIn);
 
     // --- NHLT PDM endpoint identity (Requirement 7.1) -----------------------
+    // ACPI table first; a registry blob never overrides a present ACPI table.
     msiNhltMatch = false;
-    OSData *nhlt = findNhlt(pci);
-    if (nhlt) msiNhltMatch = nhltHasMsiEp0((const uint8_t *)nhlt->getBytesNoCopy(), nhlt->getLength());
-    setProperty("NhltPresent", nhlt != nullptr);
+    const OSData *acpiNhlt = copyAcpiNhlt(pci);        // retained by us, or null
+    const OSData *regNhlt  = copyRegistryNhlt(pci);    // retained by us, or null
+    const NhltCheck::Selected sel = NhltCheck::select(
+        acpiNhlt ? (const uint8_t *)acpiNhlt->getBytesNoCopy() : nullptr, acpiNhlt ? acpiNhlt->getLength() : 0,
+        regNhlt ? (const uint8_t *)regNhlt->getBytesNoCopy() : nullptr, regNhlt ? regNhlt->getLength() : 0);
+    const bool nhlt = sel.source != NhltCheck::Source::None;
+    NhltCheck::Result nr = NhltCheck::evaluate(sel.data, sel.length);
+    msiNhltMatch = nhlt && nr.header == NhltCheck::Header::Ok && nr.ep0Match;
+    setProperty("NhltSource", NhltCheck::sourceName(sel.source));
+    setProperty("NhltPresent", nhlt);
     setProperty("NhltMsiEp0Match", msiNhltMatch);
+    bool nhltLinuxHash = false;
+    if (nhlt) {
+        setProperty("NhltHeader", NhltCheck::headerName(nr.header));
+        setProperty("NhltLength", nr.declaredLen, 32);
+        setProperty("NhltChecksum", nr.checksum, 8);
+        if (nr.header == NhltCheck::Header::Ok) {
+            char hex[65];
+            nhltLinuxHash = NhltCheck::sha256Equals(sel.data, nr.tableLen, MsiDmic::nhltLinuxSha256, hex);
+            setProperty("NhltSha256", hex);
+        }
+    }
+    setProperty("NhltSha256MatchesLinuxCapture", nhltLinuxHash);   // reported, not gated
+    LOG("NHLT: source %s, %u bytes (data %u), header %s, checksum 0x%02x, MSI EP0 %s, Linux SHA-256 %s",
+        NhltCheck::sourceName(sel.source), (unsigned)nr.declaredLen, (unsigned)sel.length,
+        nhlt ? NhltCheck::headerName(nr.header) : "-", (unsigned)nr.checksum,
+        msiNhltMatch ? "match" : "no match", nhltLinuxHash ? "equal" : "different/unchecked");
+    if (acpiNhlt) acpiNhlt->release();
+    if (regNhlt) regNhlt->release();
+    const NhltCheck::Header nhltHeader = nr.header;
 
     // Full MSI gate = PCI/subsystem/firmware AND NHLT EP0 (mirrors is_msi_full).
     msiCandidate = msiPci && msiNhltMatch;
@@ -237,7 +252,8 @@ bool TGLDmic::matchMsiProfile() {
     msiGateReason = msiCandidate ? nullptr
                   : !msiOptedIn ? "not opted in (no -tgldmicmsiboot/-tgldmicmsicap/-tgldmicmsisvc)"
                   : !msiPci ? "PCI id, subsystem or firmware size is not the MSI Modern 14 C12MO"
-                  : !nhlt ? "no NHLT table found on the controller or its ancestors"
+                  : !nhlt ? "no NHLT table from getACPITableData(\"NHLT\") and no NHLT registry property"
+                  : nhltHeader != NhltCheck::Header::Ok ? "NHLT header rejected (signature, length or checksum; see NhltHeader)"
                   : "NHLT unparsable or without the MSI EP0 PDM capture endpoint";
     if (msiGateReason) setProperty("MsiProfileReason", msiGateReason);
 
