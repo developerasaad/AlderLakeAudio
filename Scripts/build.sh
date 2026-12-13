@@ -48,7 +48,7 @@ expected_version_source="let audioServiceVersion = \"$version\""
 }
 
 /bin/mkdir -p "$deps"
-deps=$(cd "$deps" && pwd)
+deps=$(cd "$deps" && pwd -P)
 lilu_kext="$deps/Lilu/build/Debug/Lilu.kext"
 relative_path() {
     /usr/bin/python3 -c 'import os, sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$1" "$2"
