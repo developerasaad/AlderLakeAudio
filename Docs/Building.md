@@ -53,14 +53,12 @@ Release tags are named `v<version>`. Do not create them by hand: the workflow cr
 
 ## GitHub Actions
 
-`.github/workflows/build.yml`, **Build and release**, runs on `macos-15-intel` with the same `Scripts/build.sh`.
+`.github/workflows/build.yml`, **Build and release**, runs on `macos-15-intel` with the same `Scripts/build.sh`. It runs only when started by hand (**Actions** > **Build and release** > **Run workflow**). Pushes, pull requests and tags do not start it.
 
-| Trigger | Result |
+| Manual run | Result |
 |---|---|
-| Pull request to `main`, or push to `main` | Build and verify. Nothing is published. |
-| Manual run with **publish** off | Build, verify and upload the archive as a workflow artifact. |
-| Manual run with **publish** on | Build, verify, create the tag for the built commit, and publish the release. |
-| Push to `main` that raises `VERSION` | Same as a manual publish. |
+| **publish** off | Build, verify and upload the archive as a workflow artifact. |
+| **publish** on | Build, verify, create the tag for the built commit, and publish the release. |
 
 Publishing is done by a separate job that:
 
@@ -75,8 +73,9 @@ If a run is interrupted after the draft was created, run the workflow again with
 ## Release procedure
 
 1. Update `VERSION` and `ProjectVersion.swift`, update `CHANGELOG.md`, and commit.
-2. Push to `main`. Because `VERSION` increased, the workflow builds, tags and publishes. To publish a version whose `VERSION` was committed earlier, run the workflow manually with publish enabled.
-3. Check the release page: the tag `v<version>`, the archive and the `.sha256` file. Download the archive and run `shasum -a 256 -c` on it.
+2. Push to `main`. The push does not start a build or a release.
+3. Run **Build and release** on `main` with **publish** on. The workflow builds, tags and publishes the version in `VERSION`.
+4. Check the release page: the tag `v<version>`, the archive and the `.sha256` file. Download the archive and run `shasum -a 256 -c` on it.
 
 The workflow checks the build, not the audio behavior. Test a release on the supported hardware before you publish it.
 
