@@ -1,8 +1,8 @@
 # AlderLakeAudio
 
-Native audio for the MSI Modern 14 C12MO on macOS Sequoia, using OpenCore.
+Audio for the MSI Modern 14 C12MO running macOS Sequoia with OpenCore.
 
-AlderLakeAudio combines a specialized AppleALC, the TGLDmic digital microphone driver and a small background service. Together they provide speaker, headphone and microphone audio on an Intel Alder Lake laptop with a Realtek ALC256 codec.
+I started this project to get the speakers, headphone jack and both microphones working together on this laptop. It uses a custom AppleALC layout for the Realtek ALC256, an adaptation of TGLDmic for the internal digital microphone, and a background service to switch between the two microphones.
 
 **[Download the latest release](https://github.com/developerasaad/AlderLakeAudio/releases/latest)**
 
@@ -28,6 +28,12 @@ The installer and the background service both check the controller and codec ide
 - Internal digital microphone
 - Headset microphone on the 3.5 mm jack
 - Automatic input selection: the headset microphone when one is detected on the jack, otherwise the internal microphone
+
+## How it works
+
+The internal microphone on this laptop is connected to the Intel Smart Sound DSP, not to the Realtek codec. An AppleALC layout can handle the speakers, headphone jack and headset microphone, but it cannot drive the internal digital microphone on its own.
+
+AppleALC and AppleHDA handle the analog audio. TGLDmic boots the Intel DSP firmware and exposes the internal microphone to CoreAudio. AudioService detects whether a headset microphone is connected and changes the default input accordingly.
 
 ## Installation
 
@@ -96,11 +102,12 @@ See [Docs/Installation.md](Docs/Installation.md) for details.
 
 ## Components
 
-| Component | Role |
+| Component | What's included |
 |---|---|
-| [AppleALC](AppleALC/README.md) | Kernel extension. Patches AppleHDA for the ALC256 with layout 200, for speaker and headphone audio. |
-| [TGLDmic](TGLDmic/README.md) | Kernel extension and CoreAudio plug-in. Captures the internal digital microphone through the Intel DSP, using Intel's signed Sound Open Firmware. |
-| AudioService | Background service. Detects the headset microphone with read-only codec queries and selects the default input. It does not capture or modify audio. |
+| [AppleALC](AppleALC/README.md) | Upstream kext with custom layout 200, platform and pin configurations for the MSI. The kernel extension source is unchanged from its upstream baseline. |
+| [TGLDmic](TGLDmic/README.md) | Adapted from TGLDmic-Enhanced, with the hardware profile and capture path tailored to this laptop. Includes the kernel extension and CoreAudio HAL plug-in. |
+| AudioService | A background service that reads codec pin state and selects the default input. It does not capture or modify audio. |
+| Installer and build scripts | Package the components together and handle installation, hardware checks and release builds. |
 
 [Docs/Architecture.md](Docs/Architecture.md) describes how the parts interact.
 
@@ -113,8 +120,10 @@ Most users should install the official release. Build requirements, dependency h
 AlderLakeAudio builds on the work of others:
 
 - [AppleALC](https://github.com/acidanthera/AppleALC), [Lilu](https://github.com/acidanthera/Lilu) and [MacKernelSDK](https://github.com/acidanthera/MacKernelSDK) by vit9696 and the Acidanthera contributors.
-- [TGLDmic](https://github.com/labrouss/TGLDmic) by Konstantinos (labrouss) and contributors, and the Enhanced fork it was derived from.
+- [TGLDmic](https://github.com/labrouss/TGLDmic) by Konstantinos (labrouss) and contributors, and [TGLDmic-Enhanced](https://github.com/rodrigosalesf/TGLDmic-Enhanced) by rodrigosalesf, which already implemented Alder Lake digital microphone support for the Acer Aspire 5.
 - [Sound Open Firmware](https://github.com/thesofproject/sof-bin) by Intel and the SOF community.
 - [MicFix](https://github.com/WingLim/MicFix) by WingLim, an early technical reference for AudioService. [NOTICE](NOTICE) records which parts it influenced and how they were rewritten.
+
+AlderLakeAudio's original code is source-available. The third-party components retain their own licenses.
 
 Official compiled releases may be installed and used for personal, non-commercial use. The original source code and documentation of this project, including the files it added to TGLDmic and its modifications to TGLDmic files, are copyright (c) 2026 Asaad Khan, all rights reserved. AppleALC, TGLDmic and the Intel firmware keep their own licenses. [NOTICE](NOTICE) lists which parts come from which project. See also [LICENSE](LICENSE) and [LICENSES](LICENSES/).
