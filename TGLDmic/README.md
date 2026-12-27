@@ -1,6 +1,8 @@
 # TGLDmic
 
-TGLDmic is the digital microphone driver used by AlderLakeAudio. It is derived from [labrouss/TGLDmic](https://github.com/labrouss/TGLDmic) through the TGLDmic-Enhanced fork, and keeps the TGLDmic name, bundle identifiers and upstream copyright notices.
+TGLDmic is the digital microphone driver used by AlderLakeAudio. It is derived from [labrouss/TGLDmic](https://github.com/labrouss/TGLDmic) through [TGLDmic-Enhanced](https://github.com/rodrigosalesf/TGLDmic-Enhanced), and keeps the TGLDmic name, bundle identifiers and upstream copyright notices.
+
+TGLDmic-Enhanced already implements Alder Lake digital microphone support for the Acer Aspire 5 A515-57. The version here adapts that driver to the MSI Modern 14 C12MO. It does not handle speaker or headset audio; those are handled by AppleHDA with AppleALC.
 
 The kernel extension boots the Intel audio DSP with Intel-signed Sound Open Firmware, captures the two-channel digital microphone by DMA, and the CoreAudio HAL plug-in presents it as an input device.
 
