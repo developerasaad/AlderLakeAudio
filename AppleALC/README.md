@@ -13,7 +13,9 @@ AppleALC patches AppleHDA at run time so that macOS drives the codec natively. T
 
 Other codecs, layouts and macOS versions that the upstream project supports are not included and are not supported here. Do not install this kext next to another AppleALC build.
 
-AppleHDA keeps control of speaker and headphone switching. Lilu is required and must load before AppleALC.
+AppleHDA keeps control of speaker and headphone switching and the analog headset microphone. Lilu is required and must load before AppleALC.
+
+The controller patch for `8086:51C8` is already in upstream AppleALC. The MSI-specific changes are in layout 200, its platform and pin configurations, and the reduced build. This part of the project could use an upstream AppleALC build if the required layout and resource changes were included and validated there. The internal digital microphone still requires TGLDmic.
 
 The AppleALC source code is unchanged from upstream. Its controller, codec, vendor and digital-audio handling work as one patching mechanism and are kept as they are; only the resources, the AppleALCU variant, the standalone `alc-verb` command-line tool and unused files are removed. AudioService sends its read-only verb queries through the `ALCUserClientProvider` and `ALCUserClient` kernel interface, which is part of the AppleALC kext.
 
