@@ -15,7 +15,7 @@ public let supportedSubsystemDevice: UInt32 = 0x13FE        // MSI Modern 14 C12
 
 public let supportedCodecVendorDevice: UInt32 = 0x10EC0256  // Realtek ALC256
 public let supportedCodecSubsystem: UInt32 = 0x146213FE     // ALC256 codec subsystem id
-public let supportedLayoutId: UInt32 = 200                  // AppleALC ALC256 layout 200
+public let supportedLayoutId: UInt32 = 88                  // AppleALC ALC256 layout 88
 
 /// The unspoofed PCI identity of the HDA controller. All fields are integers
 /// read from hardware.
@@ -45,7 +45,7 @@ public func matchesSupportedPci(_ identity: PciIdentity) -> Bool {
 }
 
 /// Full supported-hardware predicate: exact PCI identity, Realtek ALC256
-/// codec identity and subsystem, and layout 200.
+/// codec identity and subsystem, and layout 88.
 public func matchesSupportedHardware(_ pci: PciIdentity,
                                      codecVendorDevice: UInt32,
                                      codecSubsystem: UInt32,

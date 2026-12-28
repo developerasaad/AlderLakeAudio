@@ -26,16 +26,16 @@ for path in "$service_root" "$hal" "$agent"; do
     [[ ! -L "$path" ]] || { print -u2 "Refusing to replace symbolic-link installation path: $path"; exit 1; }
 done
 
-# A loaded incompatible kext must not be paired with this HAL. Missing runtime
-# properties are recoverable because the package may be staged before restart.
-interface=$(/usr/sbin/ioreg -l -w0 -c TGLDmic 2>/dev/null | /usr/bin/awk -F'= ' '/"TGLDmicInterface"/ { gsub(/[^0-9]/, "", $2); print $2; exit }')
-if [[ -n "$interface" && "$interface" != '3' ]]; then
-    print -u2 "The loaded TGLDmic interface version ($interface) is incompatible with this release."
+# Do not silently overwrite a legacy installation or remove someone else's HAL.
+if [[ -e "$hal" ]]; then
+    print -u2 'A TGLDmic HAL is present. Uninstall the legacy AlderLakeAudio stack using its own uninstaller before installing this service.'
     exit 1
 fi
-
-if [[ -z "$interface" ]]; then
-    print 'TGLDmic is not currently loaded. The userspace components will be staged; restart after installing the matching OpenCore kexts.'
+if [[ -e "$service_root" || -e "$agent" ]]; then
+    if ! /usr/bin/grep -Fqx 'mode=service-only' "$service_root/INSTALLATION" 2>/dev/null; then
+        print -u2 'Existing installation is not service-only. Use its original uninstaller first.'
+        exit 1
+    fi
 fi
-
+print 'Install upstream Lilu, AppleALC layout 88 and IntelSSTDMIC layout 7 separately in OpenCore.'
 exit 0

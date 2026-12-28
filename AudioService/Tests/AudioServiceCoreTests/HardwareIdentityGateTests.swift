@@ -25,7 +25,7 @@ final class HardwareIdentityGateTests: XCTestCase {
         XCTAssertTrue(matchesSupportedHardware(supportedPciIdentity,
                                                codecVendorDevice: 0x10EC0256,
                                                codecSubsystem: 0x146213FE,
-                                               layoutId: 200))
+                                               layoutId: 88))
         // Wrong layout (41 baseline) -> false.
         XCTAssertFalse(matchesSupportedHardware(supportedPciIdentity,
                                                 codecVendorDevice: 0x10EC0256,
@@ -35,17 +35,17 @@ final class HardwareIdentityGateTests: XCTestCase {
         XCTAssertFalse(matchesSupportedHardware(supportedPciIdentity,
                                                 codecVendorDevice: 0x10EC0255,
                                                 codecSubsystem: 0x146213FE,
-                                                layoutId: 200))
+                                                layoutId: 88))
         // Wrong codec subsystem -> false.
         XCTAssertFalse(matchesSupportedHardware(supportedPciIdentity,
                                                 codecVendorDevice: 0x10EC0256,
                                                 codecSubsystem: 0x10EC0000,
-                                                layoutId: 200))
+                                                layoutId: 88))
         // Wrong PCI tuple -> false even with right codec/layout.
         XCTAssertFalse(matchesSupportedHardware(PciIdentity(vendor: 0x8086, device: 0x51C8,
                                                             subsysVendor: 0x1028, subsysDevice: 0x085C),
                                                 codecVendorDevice: 0x10EC0256,
                                                 codecSubsystem: 0x146213FE,
-                                                layoutId: 200))
+                                                layoutId: 88))
     }
 }

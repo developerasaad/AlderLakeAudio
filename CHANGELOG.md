@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0 (unreleased, service-only branch)
+
+- Replace bundled audio drivers with upstream AppleALC layout 88 and IntelSSTDMIC layout 7 as external dependencies.
+- Resolve the two native input devices by their AppleHDA input data sources.
+- Build and package AudioService only. Preserve the earlier stack and attribution in Git history.
+- Shared headset mic pin detection issue remains unresolved; hardware validation is incomplete.
+
+
 ## 0.1.4
 
 - TGLDmic's capture service is enabled with the boot argument `-tgldmicservice`. The earlier name `-tgldmicmsisvc` is still accepted and enables the same service, so existing OpenCore configurations need no change.

@@ -93,6 +93,7 @@ final class CoreAudioSystem {
         var listAddr = CoreAudioSystem.address(kAudioHardwarePropertyDevices)
         var transportAddr = CoreAudioSystem.address(kAudioDevicePropertyTransportType)
         var sourcesAddr = CoreAudioSystem.address(kAudioDevicePropertyDataSources, kAudioDevicePropertyScopeOutput)
+        var inputSourcesAddr = CoreAudioSystem.address(kAudioDevicePropertyDataSources, kAudioDevicePropertyScopeInput)
         var inStreams = CoreAudioSystem.address(kAudioDevicePropertyStreams, kAudioDevicePropertyScopeInput)
         var outStreams = CoreAudioSystem.address(kAudioDevicePropertyStreams, kAudioDevicePropertyScopeOutput)
         return readUInt32Array(system, &listAddr).compactMap { id in
@@ -100,6 +101,7 @@ final class CoreAudioSystem {
             return DeviceInfo(objectID: id, uid: u,
                               transport: readUInt32(id, &transportAddr) ?? 0,
                               outputDataSources: readUInt32Array(id, &sourcesAddr),
+                              inputDataSources: readUInt32Array(id, &inputSourcesAddr),
                               hasInputStreams: dataSize(id, &inStreams) > 0,
                               hasOutputStreams: dataSize(id, &outStreams) > 0)
         }

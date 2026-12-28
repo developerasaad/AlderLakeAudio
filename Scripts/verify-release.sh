@@ -26,23 +26,14 @@ contents="$work/archive/$name"
 
 expected_top='AlderLakeAudio.pkg
 Installation.md
-Kexts
 LICENSE
 LICENSES
 NOTICE
 RELEASE-MANIFEST.json
 Uninstall.sh'
 [[ "$(/bin/ls -A "$contents")" == "$expected_top" ]] || fail "unexpected release contents: $(/bin/ls -A "$contents" | /usr/bin/tr '\n' ' ')"
-[[ "$(/bin/ls -A "$contents/Kexts")" == $'AppleALC.kext\nTGLDmic.kext' ]] || fail 'Kexts must contain exactly AppleALC.kext and TGLDmic.kext'
 [[ -d "$contents/LICENSES" ]] || fail 'LICENSES is missing'
 find "$contents" -name '.DS_Store' -o -name '*.sha256' | /usr/bin/grep -q . && fail 'unexpected file in the archive'
-
-for kext in AppleALC TGLDmic; do
-    binary="$contents/Kexts/$kext.kext/Contents/MacOS/$kext"
-    [[ -f "$binary" ]] || fail "$kext.kext has no executable"
-    /usr/bin/file "$binary" | /usr/bin/grep -q 'x86_64' || fail "$kext.kext is not x86_64"
-    /usr/bin/plutil -lint "$contents/Kexts/$kext.kext/Contents/Info.plist" >/dev/null || fail "$kext.kext Info.plist is invalid"
-done
 
 # Standalone uninstaller.
 uninstaller="$contents/Uninstall.sh"
@@ -60,11 +51,8 @@ contents, version = pathlib.Path(sys.argv[1]), sys.argv[2]
 manifest = json.loads((contents / "RELEASE-MANIFEST.json").read_text())
 assert manifest["version"] == version
 assert re.fullmatch(r"[0-9a-f]{40}", manifest["sourceCommit"])
-for dependency in ("Lilu", "MacKernelSDK"):
-    assert re.fullmatch(r"[0-9a-f]{40}", manifest["dependencies"][dependency])
-expected = {"AlderLakeAudio.pkg", "Uninstall.sh",
-            "Kexts/AppleALC.kext/Contents/MacOS/AppleALC",
-            "Kexts/TGLDmic.kext/Contents/MacOS/TGLDmic"}
+assert manifest["runtimeDependencies"] == {"Lilu": "1.7.3", "AppleALC": "1.9.8 (layout 88)", "IntelSSTDMIC": "1.0.8 (layout 7)"}
+expected = {"AlderLakeAudio.pkg", "Uninstall.sh"}
 assert set(manifest["artifacts"]) == expected, sorted(manifest["artifacts"])
 for relative, record in manifest["artifacts"].items():
     digest = hashlib.sha256((contents / relative).read_bytes()).hexdigest()
@@ -96,7 +84,6 @@ component=$(/bin/ls -d "$work/pkg"/*.pkg | /usr/bin/head -n1)
 [[ -f "$component/Scripts/preinstall" ]] || fail 'the package has no preinstall check'
 payload_root="$component/Payload"
 for required in \
-    'Library/Audio/Plug-Ins/HAL/TGLDmic.driver/Contents/Info.plist' \
     'Library/Application Support/AlderLakeAudio/audioservice' \
     'Library/Application Support/AlderLakeAudio/uninstall.sh' \
     'Library/Application Support/AlderLakeAudio/INSTALLATION' \
@@ -105,6 +92,9 @@ for required in \
     'Library/LaunchAgents/com.asaadkhan.alderlakeaudio.service.plist'; do
     [[ -e "$payload_root/$required" ]] || fail "the package payload is missing $required"
 done
+[[ ! -e "$payload_root/Library/Audio" ]] || fail 'unexpected audio plug-in payload'
+[[ -z "$(/usr/bin/find "$payload_root" -name '*.kext' -print)" ]] || fail 'unexpected kext payload'
+/usr/bin/grep -Fqx 'mode=service-only' "$payload_root/Library/Application Support/AlderLakeAudio/INSTALLATION" || fail 'missing service-only installation marker'
 [[ -x "$payload_root/Library/Application Support/AlderLakeAudio/uninstall.sh" ]] || fail 'the installed uninstall.sh is not executable'
 /usr/bin/cmp -s "$payload_root/Library/Application Support/AlderLakeAudio/uninstall.sh" "$uninstaller" || fail 'the installed uninstall.sh differs from Uninstall.sh'
 [[ -z "$(/usr/bin/find "$payload_root" -iname '*uninstall*.pkg')" ]] || fail 'a separate uninstall package is present'

@@ -3,15 +3,15 @@
 
 import Foundation
 public enum LocalIdentity {
-    /// TGLDmic device UID of the DMIC hardware profile, id 3 (TGLDmic/hal/EnhancedAudio.hpp).
-    public static let dmicUID = "TGLDmic_InternalMic_P3_UID"
-    /// Upstream / Acer TGLDmic UID. Local if it ever appears, never a target.
-    public static let upstreamDmicUID = "TGLDmic_InternalMic_UID"
+    /// AppleHDA input data-source IDs on the tested layout 88.
+    public static let internalMicSource = fourCC("imic")
+    public static let headsetMicSource = fourCC("line")
     /// AppleHDA engines of HDEF (PCI 00:1F.3), codec 0, function group 1.
     public static let hdaInputPrefix = "AppleHDAEngineInput:1F,3,0,1,"
     public static let hdaOutputPrefix = CombinedOutputIdentity.uidPrefix
     /// Placeholders for unresolved roles. CoreAudio UIDs never take this form.
     public static let unresolvedOutput = "<routing:unresolved-output>"
+    public static let unresolvedInternalMic = "<routing:unresolved-internal-mic>"
     public static let unresolvedHeadsetMic = "<routing:unresolved-headset-mic>"
 }
 
@@ -21,16 +21,18 @@ public struct DeviceInfo: Equatable {
     public let uid: UID
     public let transport: UInt32
     public let outputDataSources: [UInt32]
+    public let inputDataSources: [UInt32]
     public let hasInputStreams: Bool
     public let hasOutputStreams: Bool
 
     public init(objectID: UInt32, uid: UID, transport: UInt32,
-                outputDataSources: [UInt32] = [],
+                outputDataSources: [UInt32] = [], inputDataSources: [UInt32] = [],
                 hasInputStreams: Bool, hasOutputStreams: Bool) {
         self.objectID = objectID
         self.uid = uid
         self.transport = transport
         self.outputDataSources = outputDataSources
+        self.inputDataSources = inputDataSources
         self.hasInputStreams = hasInputStreams
         self.hasOutputStreams = hasOutputStreams
     }
@@ -46,6 +48,7 @@ public struct ResolvedLocal: Equatable {
     public let devices: LocalDevices
     public let output: RoleResolution
     public let headsetMic: RoleResolution
+    public let internalMic: RoleResolution
 }
 
 private func isHDAEngine(_ uid: UID) -> Bool {
@@ -63,37 +66,43 @@ public func resolveLocalDevices(_ list: [DeviceInfo]) -> ResolvedLocal {
     case .notFound: output = .notFound
     case let .ambiguous(uids): output = .ambiguous(uids)
     }
-    // Never an input role: the output yields to the inputs, not the reverse.
-    if case let .found(u) = output, u == LocalIdentity.dmicUID || u.hasPrefix(LocalIdentity.hdaInputPrefix) {
+    // Only real input engines on this controller, not display audio or USB.
+    let mics = list.filter {
+        $0.hasInputStreams && $0.uid.hasPrefix(LocalIdentity.hdaInputPrefix)
+    }
+    func resolve(_ source: UInt32) -> RoleResolution {
+        // A device exposing both sources is not two independently routable mics.
+        // Require exactly one matching input source and one matching device.
+        let matches = Set(mics.filter { mic in
+            Set(mic.inputDataSources) == [source] &&
+                mics.filter { $0.uid == mic.uid }.allSatisfy { Set($0.inputDataSources) == [source] }
+        }.map { $0.uid }).sorted()
+        switch matches.count {
+        case 0: return .notFound
+        case 1: return .found(matches[0])
+        default: return .ambiguous(matches)
+        }
+    }
+    let headsetMic = resolve(LocalIdentity.headsetMicSource)
+    let internalMic = resolve(LocalIdentity.internalMicSource)
+
+    if case let .found(u) = output, u.hasPrefix(LocalIdentity.hdaInputPrefix) {
         output = .notFound
     }
-
-    // Independent of `output` (input-only coordinator).
-    let mics = list.filter { $0.hasInputStreams && $0.uid.hasPrefix(LocalIdentity.hdaInputPrefix) }
-        .map { $0.uid }
-    let headsetMic: RoleResolution
-    switch mics.count {
-    case 0: headsetMic = .notFound
-    case 1: headsetMic = .found(mics[0])
-    default: headsetMic = .ambiguous(mics.sorted())
-    }
-
     var outUID = LocalIdentity.unresolvedOutput
     if case let .found(u) = output { outUID = u }
     var micUID = LocalIdentity.unresolvedHeadsetMic
     if case let .found(u) = headsetMic { micUID = u }
+    var internalUID = LocalIdentity.unresolvedInternalMic
+    if case let .found(u) = internalMic { internalUID = u }
 
-    let named: Set<UID> = [outUID, micUID, LocalIdentity.dmicUID]
-    var other = Set(list.map { $0.uid }.filter(isHDAEngine))
-    other.insert(LocalIdentity.upstreamDmicUID)
-    other.subtract(named)
-
-    // Cannot throw: the UIDs are non-empty, the headset mic has the input
-    // prefix and the output never does (nor is it the DMIC), the placeholders
-    // differ from each other and from the DMIC UID, and `other` excludes the
-    // named UIDs.
+    let named: Set<UID> = [outUID, micUID, internalUID]
+    let other = Set(list.map { $0.uid }.filter(isHDAEngine)).subtracting(named)
+    // The two roles require mutually exclusive source IDs and cannot equal
+    // the output. Unresolved placeholders are distinct and never published.
     let devices = try! LocalDevices(speaker: outUID, headphone: outUID,
-                                    headsetMic: micUID, dmic: LocalIdentity.dmicUID,
+                                    headsetMic: micUID, dmic: internalUID,
                                     otherLocal: other)
-    return ResolvedLocal(devices: devices, output: output, headsetMic: headsetMic)
+    return ResolvedLocal(devices: devices, output: output, headsetMic: headsetMic,
+                         internalMic: internalMic)
 }

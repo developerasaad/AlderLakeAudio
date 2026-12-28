@@ -72,8 +72,6 @@ jobs:
           swift --version
 
       - name: Build and validate release archive
-        env:
-          ALDERLAKE_AUDIO_DEPS: ${{ runner.temp }}/alderlakeaudio-dependencies
         run: |
           ./Scripts/build.sh
           version=$(tr -d '\n' < VERSION)
@@ -189,7 +187,7 @@ jobs:
           else
             gh release create "$tag" "$archive" "$checksum" --draft \
               --title "AlderLakeAudio $VERSION" \
-              --notes "$(printf 'AlderLakeAudio %s for the MSI Modern 14 C12MO on macOS Sequoia (Intel x86_64).\n\nDownload %s, verify it with the .sha256 file, and follow Installation.md inside the archive. The archive contains the OpenCore kexts, AlderLakeAudio.pkg and Uninstall.sh.\n\nThe installer package is not signed with a Developer ID and is not notarized.' "$VERSION" "$asset_name")"
+              --notes "$(printf 'AlderLakeAudio %s for the MSI Modern 14 C12MO on macOS Sequoia (Intel x86_64).\n\nDownload %s, verify it with the .sha256 file, and follow Installation.md inside the archive. The archive contains the service installer and Uninstall.sh. Install the upstream kexts separately.\n\nThe installer package is not signed with a Developer ID and is not notarized.' "$VERSION" "$asset_name")"
           fi
 
           test "$(gh release view "$tag" --json assets --jq '.assets | length')" -eq 2

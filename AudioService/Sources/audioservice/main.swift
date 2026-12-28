@@ -28,8 +28,9 @@ private func usage() -> String {
     """
     audioservice \(audioServiceVersion): Alder Lake audio jack observation and input routing.
 
-    usage: audioservice [start [--plug-policy P] | version | help]
+    usage: audioservice [start | status | version | help]
       start                 Run AudioService (default).
+      status                Show device roles without changing audio state.
       version               Print the service version.
       help                  Show this message.
     """
@@ -39,6 +40,7 @@ switch parseServiceArguments(Array(CommandLine.arguments.dropFirst())) {
 case let .failure(error):
     FileHandle.standardError.write(Data("\(error.message)\n\n\(usage())\n".utf8))
     exit(2)
+case .success(.status): RoutingController.printStatus()
 case .success(.version): print(audioServiceVersion)
 case .success(.help): print(usage())
 case .success(.start): runService()

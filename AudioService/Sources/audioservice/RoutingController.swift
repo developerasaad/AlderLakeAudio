@@ -116,8 +116,7 @@ final class RoutingController {
         if resolved != lastResolution {
             lastResolution = resolved
             Log.shared.event("input devices: headset mic \(RoutingController.describe(resolved.headsetMic)), " +
-                             "DMIC \"\(LocalIdentity.dmicUID)\" " +
-                             (snap.available.contains(LocalIdentity.dmicUID) ? "published" : "not published") +
+                             "internal mic \(RoutingController.describe(resolved.internalMic))" +
                              "; output not managed (native AppleHDA/macOS)")
         }
         // The default output and system output are not read: the input
@@ -282,7 +281,7 @@ final class RoutingController {
             missing.append("jack state is Unknown")
         }
         if case .found = r.headsetMic {} else { missing.append("headset mic \(RoutingController.describe(r.headsetMic))") }
-        if !snap.available.contains(LocalIdentity.dmicUID) { missing.append("DMIC not published") }
+        if case .found = r.internalMic {} else { missing.append("internal mic \(RoutingController.describe(r.internalMic))") }
         let s = PendingBounds.startMs / 1000
         if missing.isEmpty {
             Log.shared.event("start window (\(s) s) closed: input roles resolved, Jack_State \(state.rawValue)")
@@ -329,20 +328,21 @@ final class RoutingController {
         let snap = ca.snapshot()
         let resolved = resolveLocalDevices(snap.devices)
         let state: JackState = .unknown
-        let dmicPublished = snap.devices.contains { $0.uid == LocalIdentity.dmicUID && $0.hasInputStreams }
         print("AudioService routing diagnostic: input-only")
         print("output: NOT MANAGED (native AppleHDA/macOS). The coordinator never sets, reads or listens to " +
               "the default output or the default system output, and never retries an output.")
         print("jack state: \(state.rawValue) (available only in the running service)")
         print("default input: \(snap.defaultInput ?? "none")")
         print("input roles: headset mic \(RoutingController.describe(resolved.headsetMic)); " +
-              "DMIC \"\(LocalIdentity.dmicUID)\" \(dmicPublished ? "published" : "not published")")
+              "internal mic \(RoutingController.describe(resolved.internalMic))")
         print("AppleHDA output (informational, never set): \(RoutingController.describe(resolved.output))")
         for d in snap.devices.sorted(by: { $0.uid < $1.uid }) {
             let loc = resolved.devices.locality(d.uid)?.rawValue ?? "?"
             let src = d.outputDataSources.isEmpty ? "" :
                 " outDataSources=[\(d.outputDataSources.map(RoutingController.fourCCString).joined(separator: ","))]"
-            print("  [\(loc)] \(d.uid) in=\(d.hasInputStreams) out=\(d.hasOutputStreams)\(src)")
+            let inputSrc = d.inputDataSources.isEmpty ? "" :
+                " inDataSources=[\(d.inputDataSources.map(RoutingController.fourCCString).joined(separator: ","))]"
+            print("  [\(loc)] \(d.uid) in=\(d.hasInputStreams) out=\(d.hasOutputStreams)\(src)\(inputSrc)")
         }
         print("pending-target bounds: start \(PendingBounds.startMs) ms, wake \(PendingBounds.wakeMs) ms, " +
               "jack \(PendingBounds.jackMs) ms; retries \(RetryPolicy.maxAttempts) within \(RetryPolicy.windowSeconds) s")

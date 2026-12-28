@@ -1,43 +1,21 @@
 # Architecture
 
-The laptop has two separate audio paths. The Realtek ALC256 handles the
-speakers, headphone jack and headset microphone. The internal digital
-microphone is connected to the Intel Smart Sound DSP instead.
+AlderLakeAudio is now scoped to the coordination service. AppleALC and IntelSSTDMIC are external runtime dependencies, not forks maintained here.
 
-## Analog audio
+- AppleALC layout 88: speakers, headphones, analog headset input.
+- IntelSSTDMIC layout 7: internal digital mic through AppleHDA.
+- AudioService: input routing.
 
-AppleALC patches AppleHDA and provides the custom ALC256 layout 200. The
-controller patch already exists upstream; the project changes the codec
-resources and reduces the build to the supported configuration. AppleHDA
-remains responsible for the analog audio devices and switching between the
-speakers and headphone jack.
+The service listens to native output data-source and jack connection notifications, reads the supported ALC256 pins through AppleALC's user client and selects the CoreAudio default input. It resolves the two AppleHDA inputs using their controller UID prefix and input data-source IDs (`imic` and `line`). Device names and enumeration order are not used. Missing or ambiguous roles are not selected. Manual and external selections are handled by the existing routing state machine.
 
-## Internal microphone
+## Jack detection
 
-TGLDmic is adapted from TGLDmic-Enhanced, which already supports an Alder Lake
-DSP on the Acer Aspire 5. This project uses the hardware profile for the MSI
-Modern 14 C12MO. TGLDmic boots the Intel SOF firmware and configures DSP capture.
-The HAL plug-in exposes the captured audio as a separate CoreAudio input.
-An AppleALC layout does not configure this DSP capture path.
+Pin 0x21 reports headphone presence; pin 0x19 reports headset microphone presence. The existing observation schedule waits 300 ms and, when necessary, rechecks the mic after a further 700 ms. No continuous polling or recording is performed. The codec interface remains read-only.
 
-## Input switching
+On 28 December the upstream experiment switched in about 1.1 s on insertion and 0.3 s on removal. Fourteen insertions held at least 1.1 s succeeded when the mic pin was active. Other insertions were missed when it was inactive, including on the original stack. Recording once appeared to reactivate the pin; the cause and a corrective mechanism remain unverified.
 
-AppleHDA and TGLDmic expose separate inputs. AudioService selects which one
-macOS uses by default; the actual audio still comes from the respective driver.
+Do not treat an empty mic sense as proof that the accessory has no microphone when the mic pin is inactive. The existing classifier still has this limitation. Before any release, establish the relationship between pin control, sense, power state and VREF on the physical machine. Do not introduce silent recording, assume every plug has a mic, or send speculative codec writes.
 
-AudioService runs in the login session. Its jack observer listens to the
-combined AppleHDA output only as an event trigger, reads only GET_PIN_SENSE and
-related GET diagnostics through AppleALC's user client, and applies a bounded
-microphone-pin recheck. A debounced state passes directly in memory to the
-routing controller. The controller changes only the CoreAudio default input.
-It does not use a state file, Darwin notification, IPC, audio stream, vendor
-coefficient write, microphone capture loop, output default, or data-source
-write.
+## Validation remaining
 
-Input routing is based only on the codec's pin-sense responses for the
-headphone pin (0x21) and the headset-microphone pin (0x19). When both report
-presence, the headset microphone is selected. When only the headphone pin
-reports presence, including after the microphone-pin recheck, the internal
-microphone stays selected. AudioService does not identify the accessory type
-or its CTIA/OMTP wiring, so the selected input depends on how a given accessory
-drives these two pins.
+Use the temporary EFI for testing, not the working installation. Check both physical capture paths, pin-off insertions, latency, quick replugs, sleep/wake, external inputs and headphones without a mic. Compare with the previous stack. No release until the shared detection fault is understood and reliability is established.

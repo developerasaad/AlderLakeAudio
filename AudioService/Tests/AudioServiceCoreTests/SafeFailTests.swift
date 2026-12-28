@@ -77,11 +77,11 @@ final class SafeFailTests: XCTestCase {
         XCTAssertGreaterThan(keptForMissingDmic, 0)
     }
 
-    /// The end-to-end rows: the agent's two failure outputs on the layout 200
+    /// The end-to-end rows: the agent's two failure outputs on the layout 88
     /// UIDs, DMIC published or not.
-    func testFailureRowsOnLayout200() throws {
+    func testFailureRowsOnLayout88() throws {
         let out = "AppleHDAEngineOutput:1F,3,0,1,1:0", mic = "AppleHDAEngineInput:1F,3,0,1,0:2"
-        let dmic = LocalIdentity.dmicUID
+        let dmic = "AppleHDAEngineInput:1F,3,0,1,1:3"
         let local = try LocalDevices(speaker: out, headphone: out, headsetMic: mic, dmic: dmic)
         let all: Set<UID> = [out, mic, dmic]
         func run(_ jack: JackState, _ inp: UID?, _ avail: Set<UID>) -> RouteAction {

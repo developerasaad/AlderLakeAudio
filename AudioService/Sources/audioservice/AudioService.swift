@@ -9,18 +9,26 @@ final class AudioService {
     private let observer = JackObserver()
     private let routing = RoutingController()
     private var stopped = false
+    private var routingStarted = false
 
     init() {
-        observer.onJackState = { [weak self] state in self?.routing.jackStateDidChange(state) }
+        observer.onActivated = { [weak self] in
+            guard let self = self, !self.stopped else { return }
+            self.routingStarted = true
+            self.routing.start()
+        }
+        observer.onJackState = { [weak self] state in
+            guard let self = self, self.routingStarted else { return }
+            self.routing.jackStateDidChange(state)
+        }
         observer.onWake = { [weak self] in self?.routing.wake() }
         observer.onFatal = { [weak self] reason in
             Log.shared.error("jack observation stopped after \(reason); input routing remains fail-closed")
-            self?.routing.jackStateDidChange(.unknown)
+            if let self = self, self.routingStarted { self.routing.stop() }
         }
     }
 
     func start() {
-        routing.start()
         observer.start()
         Log.shared.event("AudioService started")
     }
@@ -29,7 +37,7 @@ final class AudioService {
         guard !stopped else { return }
         stopped = true
         observer.stop()
-        routing.stop()
+        if routingStarted { routing.stop() }
         Log.shared.event("AudioService stopped")
     }
 }

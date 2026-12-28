@@ -5,7 +5,15 @@ The original AlderLakeAudio material is covered by LICENSE. This file records
 the third-party material the project includes, adapts or used as a reference.
 The full license texts are in the LICENSES directory.
 
-Included, modified third-party source
+Service-only branch
+-------------------
+AppleALC and IntelSSTDMIC (https://github.com/qqaoshi888/IntelSSTDMIC)
+are upstream runtime dependencies, installed separately. No driver source,
+firmware or HAL plug-in is bundled on this branch. The attribution and
+license records below refer to the earlier driver stack and the retained
+AudioService implementation. They remain part of the project history.
+
+Previously included, modified third-party source
 -------------------------------------
 AppleALC
     Copyright (c) 2016-2017, vit9696. BSD-3-Clause.
@@ -52,7 +60,7 @@ TGLDmic
       upstream TGLDmic contributors under BSD-3-Clause.
     License text: LICENSES/TGLDmic-BSD-3-Clause.txt
 
-Included, unmodified binary
+Previously included, unmodified binary
 ---------------------------
 sof-adl.ri (TGLDmic/firmware/intel/sof-adl.ri)
     Intel-signed Sound Open Firmware 2.2.0-57864 from
@@ -60,7 +68,7 @@ sof-adl.ri (TGLDmic/firmware/intel/sof-adl.ri)
     Copyright (c) 2015-2019 Intel Corporation.
     License text: LICENSES/Intel-SOF-Firmware.txt
 
-Build prerequisites, not distributed
+Former build prerequisites, not distributed
 ------------------------------------
 Lilu and MacKernelSDK (https://github.com/acidanthera), obtained at build
 time at the commits recorded in Dependencies.lock. They are neither modified

@@ -8,19 +8,20 @@ import XCTest
 private let ispk = fourCC("ispk"), hdpn = fourCC("hdpn"), bltn = fourCC("bltn")
 private let OUT = "AppleHDAEngineOutput:1F,3,0,1,1:0"
 private let MIC = "AppleHDAEngineInput:1F,3,0,1,0:1"
-private let DMIC = LocalIdentity.dmicUID
+private let DMIC = "AppleHDAEngineInput:1F,3,0,1,1:3"
 private let BT = "80-B9-89-1F-2A-3C:output"
 private let USBIN = "AppleUSBAudioEngine:Jabra:Link 380:cd34:2"
 
 private func dev(_ id: UInt32, _ uid: String, sources: [UInt32] = [], input: Bool = false,
                  output: Bool = false, transport: UInt32 = bltn) -> DeviceInfo {
-    DeviceInfo(objectID: id, uid: uid, transport: transport, outputDataSources: sources,
+    let inputSources: [UInt32] = uid == MIC ? [LocalIdentity.headsetMicSource] : uid == DMIC ? [LocalIdentity.internalMicSource] : []
+    return DeviceInfo(objectID: id, uid: uid, transport: transport, outputDataSources: sources, inputDataSources: inputSources,
                hasInputStreams: input, hasOutputStreams: output)
 }
 
-/// Layout 200 + the TGLDmic DMIC + a Bluetooth output and a USB mic, as
-/// published live with nothing plugged ('ispk' only) ...
-private let layout200: [DeviceInfo] = [
+/// Synthetic layout 88 device list based on the reported configuration,
+/// with nothing plugged ('ispk' only).
+private let layout88: [DeviceInfo] = [
     dev(40, MIC, input: true),
     dev(41, OUT, sources: [ispk], output: true),
     dev(50, DMIC, input: true),
@@ -29,16 +30,17 @@ private let layout200: [DeviceInfo] = [
 ]
 
 /// ... and with a plug in the jack ('hdpn' only).
-private let layout200Plugged: [DeviceInfo] = layout200.map {
+private let layout88Plugged: [DeviceInfo] = layout88.map {
     $0.uid == OUT ? dev(41, OUT, sources: [hdpn], output: true) : $0
 }
 
 final class ResolverTests: XCTestCase {
-    func testLayout200Resolution() {
-        let r = resolveLocalDevices(layout200)
+    func testLayout88Resolution() {
+        let r = resolveLocalDevices(layout88)
         XCTAssertEqual(r.output, .found(OUT))
         XCTAssertEqual(r.headsetMic, .found(MIC))
         XCTAssertTrue(r.devices.combinedOutput)
+        XCTAssertEqual(r.internalMic, .found(DMIC))
         XCTAssertEqual(r.devices.dmic, DMIC)
         XCTAssertEqual(r.devices.locality(BT), .external)
         XCTAssertEqual(r.devices.locality(USBIN), .external)
@@ -46,22 +48,22 @@ final class ResolverTests: XCTestCase {
     }
 
     func testLivePluggedListingResolvesTheSameRoles() {
-        let r = resolveLocalDevices(layout200Plugged)
+        let r = resolveLocalDevices(layout88Plugged)
         XCTAssertEqual(r.output, .found(OUT))
         XCTAssertEqual(r.headsetMic, .found(MIC))
-        XCTAssertEqual(r, resolveLocalDevices(layout200))
+        XCTAssertEqual(r, resolveLocalDevices(layout88))
     }
 
     func testOrderIndependent() {
-        XCTAssertEqual(resolveLocalDevices(layout200), resolveLocalDevices(layout200.reversed()))
+        XCTAssertEqual(resolveLocalDevices(layout88), resolveLocalDevices(layout88.reversed()))
     }
 
     /// The input roles never depend on the output role (input-only coordinator).
     func testInputRolesDoNotDependOnTheOutput() {
-        let inputsOnly = layout200.filter { $0.uid != OUT }
-        let noSources = layout200.map { $0.uid == OUT ? dev(41, OUT, output: true) : $0 }
-        let twoOutputs = layout200 + [dev(42, "AppleHDAEngineOutput:1F,3,0,1,2:1", sources: [hdpn], output: true)]
-        for list in [layout200, layout200Plugged, inputsOnly, noSources, twoOutputs] {
+        let inputsOnly = layout88.filter { $0.uid != OUT }
+        let noSources = layout88.map { $0.uid == OUT ? dev(41, OUT, output: true) : $0 }
+        let twoOutputs = layout88 + [dev(42, "AppleHDAEngineOutput:1F,3,0,1,2:1", sources: [hdpn], output: true)]
+        for list in [layout88, layout88Plugged, inputsOnly, noSources, twoOutputs] {
             let r = resolveLocalDevices(list)
             XCTAssertEqual(r.headsetMic, .found(MIC))
             XCTAssertEqual(r.devices.headsetMic, MIC)
@@ -95,15 +97,14 @@ final class ResolverTests: XCTestCase {
         // (Under the old "both sources" rule neither matched: notFound.)
         let l41 = [
             dev(1, "AppleHDAEngineInput:1F,3,0,1,0:2", input: true),
-            dev(2, "AppleHDAEngineInput:1F,3,0,1,1:3", input: true),
+            dev(2, "AppleHDAEngineInput:1F,3,0,1,1:4", input: true),
             dev(3, "AppleHDAEngineOutput:1F,3,0,1,2:0", sources: [ispk], output: true),
             dev(4, "AppleHDAEngineOutput:1F,3,0,1,3:1", sources: [hdpn], output: true),
         ]
         let r = resolveLocalDevices(l41)
         XCTAssertEqual(r.output, .ambiguous(["AppleHDAEngineOutput:1F,3,0,1,2:0",
                                              "AppleHDAEngineOutput:1F,3,0,1,3:1"]))
-        XCTAssertEqual(r.headsetMic, .ambiguous(["AppleHDAEngineInput:1F,3,0,1,0:2",
-                                                 "AppleHDAEngineInput:1F,3,0,1,1:3"]))
+        XCTAssertEqual(r.headsetMic, .notFound)
         XCTAssertEqual(r.devices.speaker, LocalIdentity.unresolvedOutput)
         for d in l41 { XCTAssertEqual(r.devices.locality(d.uid), .local, d.uid) }
         // Placeholders are never published, so they are never selected.
@@ -111,6 +112,30 @@ final class ResolverTests: XCTestCase {
                             available: Set(l41.map { $0.uid }), local: r.devices)
         XCTAssertTrue(reduceRoute(x).isNoop)
         XCTAssertTrue(coordinatorAction(x).isNoop)
+    }
+
+    func testAmbiguousAndMixedInputSourcesAreNotSelected() {
+        let duplicate = DeviceInfo(objectID: 99, uid: LocalIdentity.hdaInputPrefix + "9:1",
+                                   transport: bltn, inputDataSources: [LocalIdentity.headsetMicSource],
+                                   hasInputStreams: true, hasOutputStreams: false)
+        let mixed = DeviceInfo(objectID: 100, uid: LocalIdentity.hdaInputPrefix + "9:2",
+                               transport: bltn, inputDataSources: [LocalIdentity.headsetMicSource, LocalIdentity.internalMicSource],
+                               hasInputStreams: true, hasOutputStreams: false)
+        XCTAssertEqual(resolveLocalDevices(layout88 + [duplicate]).headsetMic,
+                       .ambiguous([MIC, duplicate.uid].sorted()))
+        let unresolved = resolveLocalDevices([mixed])
+        XCTAssertEqual(unresolved.headsetMic, .notFound)
+        XCTAssertEqual(unresolved.internalMic, .notFound)
+        XCTAssertEqual(unresolved.devices.locality(mixed.uid), .local)
+    }
+
+    func testExternalInputWithMatchingSourceIsNotLocal() {
+        let external = DeviceInfo(objectID: 110, uid: USBIN, transport: fourCC("usb "),
+                                  inputDataSources: [LocalIdentity.internalMicSource],
+                                  hasInputStreams: true, hasOutputStreams: false)
+        let resolved = resolveLocalDevices([external])
+        XCTAssertEqual(resolved.internalMic, .notFound)
+        XCTAssertEqual(resolved.devices.locality(external.uid), .external)
     }
 
     func testNothingPublishedYet() {
@@ -122,8 +147,8 @@ final class ResolverTests: XCTestCase {
 }
 
 final class CombinedModeRoutingTests: XCTestCase {
-    private let local = resolveLocalDevices(layout200).devices
-    private let all = Set(layout200.map { $0.uid })
+    private let local = resolveLocalDevices(layout88).devices
+    private let all = Set(layout88.map { $0.uid })
 
     private func x(_ jack: JackState, out: UID?, inp: UID?, sysout: UID? = nil,
                    available: Set<UID>? = nil, changed: Bool = true) -> RouteInputs {
@@ -191,8 +216,8 @@ final class CombinedModeRoutingTests: XCTestCase {
 }
 
 final class RetryTests: XCTestCase {
-    private let local = resolveLocalDevices(layout200).devices
-    private let all = Set(layout200.map { $0.uid })
+    private let local = resolveLocalDevices(layout88).devices
+    private let all = Set(layout88.map { $0.uid })
 
     func testScheduleIsFiveAttemptsWithinThreeSeconds() {
         let delays = (1...10).compactMap(RetryPolicy.delay(forAttempt:))
@@ -262,8 +287,8 @@ final class RetryTests: XCTestCase {
 
 /// window is still applied within the start (15 s) or wake (5 s) bound.
 final class PendingTargetTests: XCTestCase {
-    private let local = resolveLocalDevices(layout200).devices
-    private let all = Set(layout200.map { $0.uid })
+    private let local = resolveLocalDevices(layout88).devices
+    private let all = Set(layout88.map { $0.uid })
 
     private func x(_ jack: JackState, out: UID?, inp: UID?, available: Set<UID>,
                    local l: LocalDevices? = nil) -> RouteInputs {
@@ -317,7 +342,7 @@ final class PendingTargetTests: XCTestCase {
     func testInputRoutedWhileOutputUnresolved() {
         // Only the two input devices are published at login: the output role
         // is unresolved, the headset mic is still routed, nothing is pending.
-        let early = resolveLocalDevices(layout200.filter { $0.uid == MIC || $0.uid == DMIC })
+        let early = resolveLocalDevices(layout88.filter { $0.uid == MIC || $0.uid == DMIC })
         XCTAssertEqual(early.output, .notFound)
         let b = beginPending(prev: nil, x(.headset, out: nil, inp: DMIC, available: [MIC, DMIC],
                                           local: early.devices), kind: .start, nowMs: 0)
@@ -328,8 +353,8 @@ final class PendingTargetTests: XCTestCase {
 
 /// notifications; they must not count as a Manual_Selection.
 final class EchoSuppressionTests: XCTestCase {
-    private let local = resolveLocalDevices(layout200).devices
-    private let all = Set(layout200.map { $0.uid })
+    private let local = resolveLocalDevices(layout88).devices
+    private let all = Set(layout88.map { $0.uid })
 
     private func x(_ jack: JackState, out: UID?, inp: UID?, available: Set<UID>? = nil) -> RouteInputs {
         RouteInputs(jack: jack, defaultOutput: out, defaultInput: inp, defaultSysout: out,

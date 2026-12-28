@@ -21,6 +21,8 @@ final class JackObserver {
     /// (verb client unavailable by its deadline, identity unreadable,
     /// unsupported hardware configuration).
     var onFatal: ((String) -> Void)?
+    /// Only start routing after verifying the hardware and layout.
+    var onActivated: (() -> Void)?
     /// Direct in-process handoff to the routing controller.
     var onJackState: ((JackState) -> Void)?
     /// The service owns one power observer; wake routing and reclassification share it.
@@ -124,6 +126,7 @@ final class JackObserver {
             return
         }
         say(.event, "hardware identity verified; agent active")
+        onActivated?()
 
         // Triggers (no polling). Registered before the boot trigger, so an
         // insertion between the two cannot be missed.
@@ -211,9 +214,10 @@ final class JackObserver {
         pendingRead = nil
         guard !stopped else { return }
         let r21 = verbs.pinSense(HDANode.hpOut)
-        let r19 = verbs.pinSense(HDANode.headsetMic)   // any-plug-headset: evidence only
+        let r19 = verbs.pinSense(HDANode.headsetMic)
         if pinSense(r21) == .present && pinSense(r19) == .absent {
             say(.info, "first read: 0x21 sense=\(hex(r21)) (present) 0x19 sense=\(hex(r19)) (absent); " +
+                "pin-ctl 0x19=\(hex8(verbs.pinControl(HDANode.headsetMic))); " +
                 "re-checking 0x19 in \(ObservationalTiming.micRecheckDelayMs) ms")
             schedule(after: ObservationalTiming.micRecheckDelayMs) { [weak self] in
                 guard let self = self, !self.stopped else { return }

@@ -10,7 +10,6 @@ label='com.asaadkhan.alderlakeaudio.service'
 root='/Library/Application Support/AlderLakeAudio'
 marker="$root/INSTALLATION"
 agent="/Library/LaunchAgents/$label.plist"
-hal='/Library/Audio/Plug-Ins/HAL/TGLDmic.driver'
 receipt='com.asaadkhan.alderlakeaudio'
 incomplete=0
 
@@ -24,7 +23,7 @@ if [[ ${EUID} -ne 0 ]]; then
     exit 1
 fi
 
-for path in "$root" "$agent" "$hal"; do
+for path in "$root" "$agent"; do
     [[ ! -L "$path" ]] || { print -u2 "Refusing to remove a symbolic-link installation path: $path"; exit 1; }
 done
 if [[ -e "$agent" && ! -f "$agent" ]]; then
@@ -36,20 +35,10 @@ if [[ -e "$root" && ! -d "$root" ]]; then
     exit 1
 fi
 
-# The TGLDmic HAL bundle lives at a shared system path. It is removed only when
-# this installation proves ownership: either the marker written with the
-# userspace payload, or a package receipt that lists the bundle. A partial
-# installation without either leaves the HAL in place and is reported.
-remove_hal=0
-if [[ -e "$hal" ]]; then
-    [[ -d "$hal" ]] || { print -u2 "Refusing to remove unexpected HAL path: $hal"; exit 1; }
-    if [[ -f "$marker" ]] && /usr/bin/grep -Fqx "identifier=$receipt" "$marker"; then
-        remove_hal=1
-    elif /usr/sbin/pkgutil --files "$receipt" 2>/dev/null | /usr/bin/grep -Fqx 'Library/Audio/Plug-Ins/HAL/TGLDmic.driver'; then
-        remove_hal=1
-    else
-        print -u2 "No AlderLakeAudio ownership record was found; the TGLDmic HAL was left in place: $hal"
-        incomplete=1
+if [[ -e "$root" || -e "$agent" ]]; then
+    if [[ ! -f "$marker" || -L "$marker" ]] || ! /usr/bin/grep -Fqx 'mode=service-only' "$marker"; then
+        print -u2 'Not a service-only installation. Use the uninstaller from the installed release.'
+        exit 1
     fi
 fi
 
@@ -70,9 +59,6 @@ if /usr/bin/pgrep -f "$service_pattern" >/dev/null 2>&1; then
 fi
 
 /bin/rm -f "$agent"
-if (( remove_hal )); then
-    /bin/rm -rf "$hal"
-fi
 for path in "$root/audioservice" "$root/LICENSE" "$root/NOTICE" "$root/uninstall.sh" "$marker"; do
     if [[ -e "$path" && ! -f "$path" ]]; then
         print -u2 "Refusing to remove unexpected payload path: $path"
@@ -98,4 +84,4 @@ if (( incomplete )); then
     exit 1
 fi
 print 'AlderLakeAudio userspace components were removed. Restart macOS to complete removal.'
-print 'OpenCore-installed AppleALC.kext and TGLDmic.kext were not modified.'
+print 'OpenCore and all audio drivers were not modified.'

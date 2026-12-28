@@ -2,7 +2,7 @@
 // All rights reserved.
 
 import Foundation
-/// ALC256 combo-jack pins in the supported layout 200 implementation.
+/// ALC256 combo-jack pins in the supported layout 88 implementation.
 public enum HDANode {
     public static let speaker: UInt32 = 0x14
     public static let headsetMic: UInt32 = 0x19
