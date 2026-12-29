@@ -25,8 +25,6 @@ final class JackObserver {
     var onActivated: (() -> Void)?
     /// Direct in-process handoff to the routing controller.
     var onJackState: ((JackState) -> Void)?
-    /// The service owns one power observer; wake routing and reclassification share it.
-    var onWake: (() -> Void)?
 
     private let startTime = DispatchTime.now()
     private var lastOpenResult: VerbClient.OpenResult?
@@ -145,9 +143,9 @@ final class JackObserver {
 
         trigger(.boot)
 
+        // Wake only reads the jack again; routing acts if the state differs.
         power.onWake = { [weak self] in
             self?.asleep = false
-            self?.onWake?()
             self?.scheduleWakeTrigger()
         }
         // PowerNotifier acknowledges sleep after this returns.

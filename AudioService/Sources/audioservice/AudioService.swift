@@ -21,7 +21,6 @@ final class AudioService {
             guard let self = self, self.routingStarted else { return }
             self.routing.jackStateDidChange(state)
         }
-        observer.onWake = { [weak self] in self?.routing.wake() }
         observer.onFatal = { [weak self] reason in
             Log.shared.error("jack observation stopped after \(reason); input routing remains fail-closed")
             if let self = self, self.routingStarted { self.routing.stop() }

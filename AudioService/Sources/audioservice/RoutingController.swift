@@ -9,7 +9,7 @@ import AudioServiceCore
 final class RoutingController {
     private let ca = CoreAudioSystem()
     private var tracker = JackChangeTracker()
-    private var jackState: JackState = .unknown
+    private var jackState: JackState { tracker.lastKnown }
 
     private var evaluationQueued = false
     /// The transition the queued evaluation stands for, nil for CoreAudio
@@ -44,7 +44,7 @@ final class RoutingController {
         ca.onEvent = { [weak self] e in self?.coreAudioEvent(e) }
         ca.start()
         Log.shared.event("routing coordinator started (event-driven; no polling, no audio stream)")
-        lifecycle(.start)
+        queueEvaluation(kind: .start, reason: TransitionKind.start.rawValue)
     }
 
     func stop() {
@@ -72,23 +72,14 @@ final class RoutingController {
         queueEvaluation(kind: nil, reason: e.rawValue)
     }
 
-    /// Receives debounced physical state directly from JackObserver.
+    /// Receives every classification from JackObserver, including the one after
+    /// wake. Wake has no routing step of its own.
     func jackStateDidChange(_ state: JackState) {
         guard !stopped else { return }
         let changed = tracker.notification(state)
-        jackState = state
-        Log.shared.event("jack state: \(state.rawValue), " + (changed ? "transition" : "repeat, no routing change"))
+        Log.shared.event("jack state: \(state.rawValue), " +
+                         (changed ? "transition" : "no transition (last known \(jackState.rawValue))"))
         queueEvaluation(kind: changed ? .jack : nil, reason: "jackState")
-    }
-
-    /// JackObserver owns the single system-power registration and calls this on wake.
-    func wake() { lifecycle(.wake) }
-
-    private func lifecycle(_ kind: TransitionKind) {
-        guard !stopped else { return }
-        _ = tracker.lifecycle(jackState)
-        Log.shared.event("\(kind.rawValue): jack state \(jackState.rawValue); applying the routing table")
-        queueEvaluation(kind: kind, reason: kind.rawValue)
     }
 
     private static func rank(_ k: TransitionKind?) -> Int {
@@ -147,7 +138,7 @@ final class RoutingController {
         }
     }
 
-    /// Apply a physical state transition, startup state, or wake state.
+    /// Apply a physical state transition or the startup state.
     private func transition(_ k: TransitionKind, _ x: RouteInputs, now: Int, reason: String) {
         let step = beginPending(prev: session, x, kind: k, nowMs: now)
         log(step.notes, x)

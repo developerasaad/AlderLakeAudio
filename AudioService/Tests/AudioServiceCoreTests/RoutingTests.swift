@@ -408,11 +408,55 @@ final class EchoSuppressionTests: XCTestCase {
 final class JackStateInputTests: XCTestCase {
     func testTrackerReportsOnlyRealTransitions() {
         var tracker = JackChangeTracker()
-        XCTAssertTrue(tracker.lifecycle(.unplugged))
+        XCTAssertFalse(tracker.notification(.unknown))
+        XCTAssertTrue(tracker.notification(.unplugged))
         XCTAssertTrue(tracker.notification(.headset))
         XCTAssertFalse(tracker.notification(.headset))
+        XCTAssertFalse(tracker.notification(.unknown))
+        XCTAssertEqual(tracker.lastKnown, .headset)
+        XCTAssertFalse(tracker.notification(.headset))
         XCTAssertTrue(tracker.notification(.unplugged))
-        XCTAssertTrue(tracker.lifecycle(.unplugged))
-        XCTAssertFalse(tracker.notification(.unplugged))
+    }
+
+    /// Wake is one more published Jack_State, routed as RoutingController does:
+    /// every state before sleep, every state read after wake, and each built-in
+    /// or external input selected before sleep.
+    /// **Validates: Requirements 3.5, 4.3, 4.4, 4.5, 4.6**
+    func testAfterWakeTheInputMovesOnlyWhenTheJackStateChanged() {
+        let local = resolveLocalDevices(layout88).devices
+        func inputs(_ jack: JackState, _ input: UID) -> RouteInputs {
+            RouteInputs(jack: jack, defaultOutput: nil, defaultInput: input, defaultSysout: nil,
+                        available: Set(layout88.map { $0.uid }), local: local)
+        }
+        for before in [JackState.unplugged, .headphones, .headset] {
+            for after in JackState.allCases {
+                for selected in [MIC, DMIC, USBIN] {
+                    let context = "\(before) -> \(after), selected \(selected)"
+                    // Before sleep: automatic selection, then the user's choice.
+                    var tracker = JackChangeTracker()
+                    XCTAssertTrue(tracker.notification(before))
+                    let start = beginPending(prev: nil, inputs(before, DMIC), kind: .jack, nowMs: 0)
+                    let automatic = start.action.setInput ?? DMIC
+                    let echo = observePending(start.session, inputs(before, automatic), nowMs: 100)
+                    let slept = observePending(echo.session, inputs(before, selected), nowMs: 200).session
+                    XCTAssertEqual(slept.inp.manual, selected != automatic, context)
+
+                    // The first read after wake.
+                    let changed = tracker.notification(after)
+                    let woke = inputs(tracker.lastKnown, selected)
+                    let step = changed
+                        ? beginPending(prev: slept, woke, kind: .jack, nowMs: 60_000)
+                        : observePending(slept, woke, nowMs: 60_000)
+
+                    var expected: UID?
+                    if selected != USBIN && after != before && after != .unknown {
+                        let target = after == .headset ? MIC : DMIC
+                        if target != selected { expected = target }
+                    }
+                    XCTAssertEqual(step.action.setInput, expected, context)
+                    if !changed { XCTAssertEqual(step.session.inp, slept.inp, context) }
+                }
+            }
+        }
     }
 }
