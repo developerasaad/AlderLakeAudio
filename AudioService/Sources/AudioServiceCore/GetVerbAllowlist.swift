@@ -3,7 +3,8 @@
 
 import Foundation
 
-/// The only HDA verbs AudioService may send. All are GET verbs.
+/// The only GET verbs AudioService may send. It sends one other verb, the mic
+/// pin control write in VerbClient, which does not pass through this file.
 public enum GetVerb: UInt32, CaseIterable {
     case pinSense = 0xF09
     case pinWidgetControl = 0xF07
@@ -45,7 +46,7 @@ public func verbRefusal(_ command: UInt32) -> VerbRefusal? {
     return nil
 }
 
-/// The single path from AudioService to the codec. `transport` performs the real
+/// The single path for GET verbs to the codec. `transport` performs the real
 /// call with already-checked (nid, verb, param) and returns the 32-bit
 /// response or nil on failure; it is never invoked for a refused command.
 public final class ReadOnlyVerbConduit {
