@@ -13,6 +13,8 @@ final class SourceNoWriteTests: XCTestCase {
         var out: [Line] = []
         for module in try fm.contentsOfDirectory(atPath: root.path).sorted() {
             let dir = root.appendingPathComponent(module)
+            var isDirectory: ObjCBool = false
+            guard fm.fileExists(atPath: dir.path, isDirectory: &isDirectory), isDirectory.boolValue else { continue }
             for name in try fm.contentsOfDirectory(atPath: dir.path).sorted() where name.hasSuffix(".swift") {
                 let text = try String(contentsOf: dir.appendingPathComponent(name), encoding: .utf8)
                 for (i, raw) in text.components(separatedBy: "\n").enumerated() {
