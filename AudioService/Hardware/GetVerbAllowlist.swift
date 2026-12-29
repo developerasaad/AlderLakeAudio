@@ -1,0 +1,79 @@
+// Copyright (c) 2026 Asaad Khan.
+// All rights reserved.
+
+import Foundation
+
+/// The only GET verbs AudioService may send. It sends one other verb, the mic
+/// pin control write in VerbClient, which does not pass through this file.
+enum GetVerb: UInt32, CaseIterable {
+    case pinSense = 0xF09
+    case pinWidgetControl = 0xF07
+}
+
+/// A command split into the three scalars ALCUserClient::executeVerb takes.
+struct DecodedVerb: Equatable {
+    let codecAddress: UInt32   // bits 31:28, must be 0
+    let nid: UInt32            // bits 27:20
+    let verb: UInt32           // bits 19:8 (12-bit verb id)
+    let param: UInt32          // bits 7:0
+    init(_ command: UInt32) {
+        codecAddress = command >> 28
+        nid = (command >> 20) & 0xFF
+        verb = (command >> 8) & 0xFFF
+        param = command & 0xFF
+    }
+}
+
+/// Encode a GET verb for node `nid` (payload 0). The only command builder in
+/// the package; it cannot express a SET verb.
+func getVerbCommand(_ nid: UInt32, _ verb: GetVerb) -> UInt32 {
+    precondition(nid <= 0xFF, "node id must fit 8 bits")
+    return (nid << 20) | (verb.rawValue << 8)
+}
+
+enum VerbRefusal: Equatable {
+    case notAGetVerb(UInt32)       // verb id outside the allowlist
+    case nonZeroPayload(UInt32)    // GET verbs here take payload 0
+    case codecAddress(UInt32)      // only codec 0 (the ALC256)
+}
+
+/// nil if `command` is allowed, else why it is refused.
+func verbRefusal(_ command: UInt32) -> VerbRefusal? {
+    let d = DecodedVerb(command)
+    if d.codecAddress != 0 { return .codecAddress(d.codecAddress) }
+    guard GetVerb(rawValue: d.verb) != nil else { return .notAGetVerb(d.verb) }
+    if d.param != 0 { return .nonZeroPayload(d.param) }
+    return nil
+}
+
+/// The single path for GET verbs to the codec. `transport` performs the real
+/// call with already-checked (nid, verb, param) and returns the 32-bit
+/// response or nil on failure; it is never invoked for a refused command.
+final class ReadOnlyVerbConduit {
+    typealias Transport = (_ nid: UInt32, _ verb: UInt32, _ param: UInt32) -> UInt32?
+
+    private let transport: Transport
+    /// Called once per refused command (the executable logs it, rate-limited).
+    var onRefused: ((UInt32, VerbRefusal) -> Void)?
+
+    init(transport: @escaping Transport) {
+        self.transport = transport
+    }
+
+    /// Send one allowlisted GET verb. Returns nil for a refused command
+    /// (the transport is not called), a failed call, or AppleALC's error value.
+    func sendVerbRaw(_ command: UInt32) -> UInt32? {
+        if let why = verbRefusal(command) {
+            onRefused?(command, why)
+            return nil
+        }
+        let d = DecodedVerb(command)
+        guard let r = transport(d.nid, d.verb, d.param), r != ALC_PROVIDER_ERROR_RESPONSE else { return nil }
+        return r
+    }
+
+    /// Typed GET helper.
+    func get(_ nid: UInt32, _ verb: GetVerb) -> UInt32? {
+        sendVerbRaw(getVerbCommand(nid, verb))
+    }
+}

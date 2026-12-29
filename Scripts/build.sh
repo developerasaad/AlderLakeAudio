@@ -14,8 +14,8 @@ release_root="$root/release"
 out="$release_root/AlderLakeAudio-$version-Sequoia-x86_64"
 stage="$release_root/stage"
 packages="$release_root/packages"
-service_source="$root/AudioService/Sources/audioservice/ProjectVersion.swift"
-service_binary="$root/AudioService/.build/x86_64-apple-macosx/release/audioservice"
+service_source="$root/AudioService/ProjectVersion.swift"
+service_binary="$root/.build/x86_64-apple-macosx/release/audioservice"
 component_pkg="$packages/AlderLakeAudio-component.pkg"
 product_pkg="$out/AlderLakeAudio.pkg"
 require_tool() {
@@ -34,15 +34,15 @@ rm -rf "$out" "$stage" "$packages"
     "$stage/root/Library/Application Support/AlderLakeAudio" \
     "$stage/root/Library/LaunchAgents"
 
-swift test --package-path "$root/AudioService"
-swift build -c release --arch x86_64 --package-path "$root/AudioService"
+swift test --package-path "$root"
+swift build -c release --arch x86_64 --package-path "$root"
 
 codesign --force --sign - --identifier com.asaadkhan.alderlakeaudio.service "$service_binary"
 codesign --verify --strict --verbose=2 "$service_binary"
 file "$service_binary" | grep -q 'x86_64'
 
 cp "$service_binary" "$stage/root/Library/Application Support/AlderLakeAudio/audioservice"
-cp "$root/AudioService/com.asaadkhan.alderlakeaudio.service.plist" "$stage/root/Library/LaunchAgents/"
+cp "$root/Packaging/com.asaadkhan.alderlakeaudio.service.plist" "$stage/root/Library/LaunchAgents/"
 cp "$root/Packaging/uninstall.sh" "$stage/root/Library/Application Support/AlderLakeAudio/uninstall.sh"
 cp -R "$root/LICENSES" "$stage/root/Library/Application Support/AlderLakeAudio/LICENSES"
 cp "$root/NOTICE" "$stage/root/Library/Application Support/AlderLakeAudio/NOTICE"
@@ -62,7 +62,7 @@ import xml.etree.ElementTree as ET
 ET.parse(sys.argv[1])
 PY
 plutil -lint \
-    "$root/AudioService/com.asaadkhan.alderlakeaudio.service.plist"
+    "$root/Packaging/com.asaadkhan.alderlakeaudio.service.plist"
 
 pkgbuild --root "$stage/root" --scripts "$root/Packaging/scripts/install" \
     --identifier com.asaadkhan.alderlakeaudio --version "$version" \
