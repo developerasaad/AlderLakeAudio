@@ -1,37 +1,93 @@
 # AlderLakeAudio
 
-A small macOS background service for the MSI Modern 14 C12MO (MS-14J1). It switches between the internal microphone and the headset microphone when a 3.5 mm headset is plugged in or removed.
+Audio for the MSI Modern 14 C12MO running macOS Sequoia with OpenCore.
 
-This branch is an experimental migration to upstream drivers. It does not bundle or build a kext or a CoreAudio HAL plug-in. The previous driver stack remains in the repository history and on main.
+I started this project to get the speakers, headphone jack and both microphones working together on this laptop. Releases up to 0.1.4 did that with their own AppleALC layout and digital microphone driver. Upstream AppleALC and IntelSSTDMIC cover the drivers now, so what's left is a small background service. It switches between the internal and headset microphones and works around one codec quirk that made headsets show up as headphones.
+
+0.2.0 isn't released yet. [0.1.4](https://github.com/developerasaad/AlderLakeAudio/releases/tag/v0.1.4) is the last release with the old driver stack.
 
 ## Requirements
 
-- MSI Modern 14 C12MO, Intel Alder Lake HD Audio (8086:51C8, subsystem 1462:13FE), Realtek ALC256.
-- macOS Sequoia (Intel x86_64).
-- [Lilu](https://github.com/acidanthera/Lilu) 1.7.3.
-- [AppleALC](https://github.com/acidanthera/AppleALC) 1.9.8, layout 88, with codec verbs enabled (`alcverbs=1` boot argument or `alc-verbs` device property).
-- [IntelSSTDMIC](https://github.com/qqaoshi888/IntelSSTDMIC) 1.0.8, with `-sstdmiclayout=7`.
+| | |
+|---|---|
+| Computer | MSI Modern 14 C12MO (MS-14J1) |
+| HD Audio controller | Intel Alder Lake PCH-P, `8086:51C8`, subsystem `1462:13FE` |
+| Codec | Realtek ALC256, `10EC:0256`, subsystem `1462:13FE` |
+| macOS | Sequoia, Intel x86_64 |
 
-These are the versions tested on this laptop, not a general compatibility claim. AppleALC and IntelSSTDMIC were the published release binaries. There was no Lilu 1.7.3 release at the time of testing: the tested binary is a [Dortania nightly build](https://github.com/dortania/build-repo/releases/tag/Lilu-0249c3a) of upstream commit `0249c3a`. Install the drivers separately through OpenCore.
+Installed through OpenCore:
 
-## What it does
+- [Lilu](https://github.com/acidanthera/Lilu) 1.7.3
+- [AppleALC](https://github.com/acidanthera/AppleALC) 1.9.8, layout 88, with codec verbs enabled (`alcverbs=1` boot argument or `alc-verbs` device property)
+- [IntelSSTDMIC](https://github.com/qqaoshi888/IntelSSTDMIC) 1.0.8, `-sstdmiclayout=7`
 
-AppleALC handles analog audio. IntelSSTDMIC supplies the digital microphone through AppleHDA. AudioService observes the jack and selects the default input. It leaves output switching to macOS and does not record audio. It keeps an external input, and keeps a manually selected built-in input until the jack state changes, including across sleep and wake.
+These are the versions I tested. There was no Lilu 1.7.3 release at the time, so I used the [Dortania nightly build](https://github.com/dortania/build-repo/releases/tag/Lilu-0249c3a) of commit `0249c3a`.
 
-On this laptop, the headset microphone pin (node `0x19`) reports a newly inserted microphone only while input is enabled on the pin. AppleHDA leaves input disabled when idle, so a headset could be taken for headphones.
+The installer and the service both check the hardware and refuse to run on anything else.
 
-AudioService now enables input briefly when it finds a plug without a reported microphone, and to clear a microphone still reported after an unplug. It writes one codec register, the pin widget control of node `0x19`, only when the pin holds AppleHDA's idle value, and restores that value only if the pin is unchanged.
+## What the service does
 
-## Status
+AppleALC handles the speakers, headphone jack and headset mic. IntelSSTDMIC brings up the internal digital mic. AudioService watches the jack and selects the default input:
 
-The microphone pin fix has not been validated on hardware. Switching latency, unplug cleanup, sleep and wake, a killed service, rapid reconnection and recording during a check remain to be tested.
+- headset plugged in: headset mic
+- headphones or nothing: internal mic
 
-In diagnostic runs with input enabled, 9 of 11 normal insertions reported the microphone. The two misses are unexplained.
+It doesn't touch the output, doesn't record audio, leaves an external input alone and keeps a built-in input you picked yourself until the jack changes.
 
-Headphones without a microphone are untested. They were only emulated by holding the earphone button during insertion.
+On this laptop the headset mic pin only reports a newly plugged mic while input is enabled on it, and AppleHDA leaves it disabled when idle. The service enables it briefly to check, then puts it back. [Docs/Hardware.md](Docs/Hardware.md) has the measurements.
 
-- [Installation](Docs/Installation.md)
-- [Building](Docs/Building.md)
-- [Architecture](Docs/Architecture.md)
+## Installation
 
-See [LICENSE](LICENSE) and [NOTICE](NOTICE) for licensing and attribution. The upstream projects are independent of AlderLakeAudio.
+Set up the drivers in OpenCore, check that both microphones show up, then install `AlderLakeAudio.pkg` and restart. [Docs/Installation.md](Docs/Installation.md) has the steps.
+
+To remove the service:
+
+```sh
+sudo "/Library/Application Support/AlderLakeAudio/uninstall.sh"
+```
+
+The package and uninstaller never touch EFI, OpenCore or the drivers.
+
+## Known limitations
+
+- Only the hardware above is supported.
+- I've only tested wired earphones with a mic. Headphones without a mic and other headsets are untested.
+- Sleep and wake haven't been tested with 0.2.0.
+- Switching the default input can interrupt a recording that's already running.
+- The installer isn't signed with a Developer ID or notarized.
+
+## Building
+
+You need macOS with Xcode. I use Xcode 16.3.
+
+```sh
+swift test
+Scripts/build.sh
+```
+
+`build.sh` runs the tests, builds the x86_64 service, creates the package and release archive in `release/` and verifies them. To check an archive again:
+
+```sh
+Scripts/verify-release.sh release/AlderLakeAudio-<version>-Sequoia-x86_64.zip
+```
+
+The version in `VERSION` has to match `AudioService/ProjectVersion.swift`.
+
+The **Build and release** workflow on GitHub runs the same script. It only runs when started manually, and only publishes revisions that are on `main`.
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `AudioService/` | The service: `Audio`, `Hardware`, `Jack` and `Routing` |
+| `Tests/` | Unit tests |
+| `Packaging/` | Installer, LaunchAgent and uninstaller |
+| `Scripts/` | Build and verification scripts |
+| `Diagnostics/` | Tools I used to investigate the codec |
+| `Docs/` | Architecture, installation and hardware notes |
+
+## Licensing
+
+The code is source-available, not open source. Official releases may be installed and used for personal, non-commercial use. See [LICENSE](LICENSE).
+
+Lilu, AppleALC and IntelSSTDMIC are separate projects under their own licenses, and I'm not affiliated with them. [NOTICE](NOTICE) records what earlier releases included and how AudioService relates to [MicFix](https://github.com/WingLim/MicFix) by WingLim, an early technical reference.

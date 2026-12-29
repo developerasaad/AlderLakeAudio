@@ -1,10 +1,23 @@
 # Architecture
 
-AlderLakeAudio is scoped to the coordination service. AppleALC and IntelSSTDMIC are external runtime dependencies, not forks maintained here.
+AlderLakeAudio is one user-session service. AppleALC and IntelSSTDMIC do the driver work and are installed separately; I don't maintain forks of them.
 
 - AppleALC layout 88: speakers, headphones, analog headset input.
 - IntelSSTDMIC layout 7: internal digital mic through AppleHDA.
 - AudioService: input selection.
+
+## Source layout
+
+Everything is one Swift executable target in `AudioService/`:
+
+| Folder | Contents |
+|---|---|
+| `Hardware/` | Identity gate, AppleALC user client, verb allowlist and the mic pin probe |
+| `Jack/` | Jack observation and classification |
+| `Routing/` | Input selection rules, retries and pending targets |
+| `Audio/` | CoreAudio devices, listeners and input resolution |
+
+The files at the top level cover startup, power events, lifecycle and logging.
 
 Before sending a codec command, the service checks the PCI identity, the ALC256 codec and subsystem IDs and layout 88, and refuses to run on a mismatch. It reaches the codec through AppleALC's user client.
 
@@ -25,7 +38,7 @@ Selection happens when the jack state changes. An external default input is kept
 
 The service reads the jack on native output data-source and jack-connection notifications, when the output device reappears, at start and after wake. Node `0x21` reports headphone presence and node `0x19` reports headset microphone presence. There is no idle polling and no recording.
 
-On this codec a newly inserted microphone is reported only while input enable (bit 5 of pin widget control) is set on `0x19`. In 68 insertions logged on 28 December 2026, 46 of 46 with input enabled reported the microphone and 0 of 22 with input disabled did. AppleHDA parks the pin at `0x02`, input disabled, when idle. With input disabled, the pin can also keep reporting a microphone after the plug is removed.
+On this codec a newly inserted microphone is reported only while input enable (bit 5 of pin widget control) is set on `0x19`. AppleHDA parks the pin at `0x02`, input disabled, when idle. With input disabled, the pin can also keep reporting a microphone after the plug is removed. The measurements are in [Hardware.md](Hardware.md).
 
 | First read | Action |
 |---|---|
@@ -33,7 +46,7 @@ On this codec a newly inserted microphone is reported only while input enable (b
 | Headphone only | Insertion check. If the pin reads `0x02`, write `0x22`. Read `0x19` every 10 ms until it reports presence (`headset`) or 2 s have passed (`headphones`). With any other pin value, read without writing. |
 | Mic only | Unplug cleanup. If the pin reads `0x02`, write `0x22`, read `0x19` until absent or for 200 ms, and publish `unplugged`. With any other pin value, publish `unplugged` without writing. |
 
-The check acts on the first event, with no settle delay. Every result is logged with its timing. The interval and bounds are start values to be tuned by hardware validation.
+The check acts on the first event, with no settle delay. Every result is logged with its timing. On hardware a parked headset is found in about 0.65 s, and headphones take the full 2 s.
 
 A further event during an insertion check reads `0x21` again. An unplug ends the check. Sleep, stop and fatal errors end a check or cleanup and restore the pin.
 

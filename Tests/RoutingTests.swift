@@ -87,7 +87,7 @@ final class ResolverTests: XCTestCase {
     func testLayout41SplitDevicesAreLocalButNotTargets() {
         // Layout_41: separate Speaker / Headphone (one source each), two inputs.
         // Each split output lists one of 'ispk' / 'hdpn', so under the
-        // hardware rule (AudioServiceCore: one current source is enough) both
+        // hardware rule (one current source is enough) both
         // match the UID tier and the result is ambiguous: neither is chosen.
         // (Under the old "both sources" rule neither matched: notFound.)
         let l41 = [

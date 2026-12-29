@@ -1,15 +1,12 @@
 .DS_Store
 .build/
-build/
-Build/
+release/
 DerivedData/
-release/
-staging/
 *.pkg
-*.dmg
 *.zip
-*.tar.gz
 *.sha256
-.dependencies/
-release/
-Validation/
+*.log
+
+# Compiled diagnostic tools
+Diagnostics/*
+!Diagnostics/*.swift
