@@ -5,7 +5,11 @@
 - Replace bundled audio drivers with upstream AppleALC layout 88 and IntelSSTDMIC layout 7 as external dependencies.
 - Resolve the two native input devices by their AppleHDA input data sources.
 - Build and package AudioService only. Preserve the earlier stack and attribution in Git history.
-- Shared headset mic pin detection issue remains unresolved; hardware validation is incomplete.
+- Fix the missed headset mic. Pin 0x19 reports a newly inserted mic only while its input is enabled, and AppleHDA leaves it disabled when idle. AudioService now enables input briefly on insertion, and after an unplug to clear a leftover mic reading. It writes only the pin widget control of node 0x19, only when the pin is parked, and restores it only if unchanged. Earlier releases only read the codec.
+- Replace the fixed 300 ms wait and 700 ms recheck with an immediate check that reads the mic pin every 10 ms for up to 2 s.
+- Keep the selected input across sleep and wake unless the jack state changed.
+- Remove unused parts: output-routing rules, unused types, codec verb 0xF1C and an unread test fixture.
+- The mic pin fix is not yet validated on hardware.
 
 
 ## 0.1.4

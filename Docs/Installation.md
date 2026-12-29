@@ -2,7 +2,9 @@
 
 This branch only installs AudioService. It does not install or modify OpenCore, EFI, kexts or audio plug-ins.
 
-Use a backed-up temporary EFI. Install upstream Lilu 1.7.3, AppleALC 1.9.8 (layout 88, `alcverbs=1`) and IntelSSTDMIC 1.0.8 (`-sstdmiclayout=7`). Disable the custom AppleALC and TGLDmic entries in that temporary EFI; do not load two copies of either audio path.
+Use a backed-up temporary EFI. Install upstream Lilu 1.7.3, AppleALC 1.9.8 (layout 88) and IntelSSTDMIC 1.0.8 (`-sstdmiclayout=7`). Enable AppleALC's codec verbs with the `alcverbs=1` boot argument or the `alc-verbs` device property; the service cannot run without them. There was no Lilu 1.7.3 release at the time of testing: the tested binary is a [Dortania nightly build](https://github.com/dortania/build-repo/releases/tag/Lilu-0249c3a) of upstream commit `0249c3a`. Disable the custom AppleALC and TGLDmic entries in that temporary EFI; do not load two copies of either audio path.
+
+The service writes one codec register, the pin widget control of the headset mic pin (node `0x19`). It enables input briefly to detect the microphone or clear a leftover reading.
 
 Confirm the separate Internal Microphone and Line In inputs work before running the service. The `audioservice status` command lists the resolved input UIDs and their reported source IDs without changing any audio state.
 
