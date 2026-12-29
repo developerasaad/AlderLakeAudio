@@ -1,16 +1,17 @@
 # Copyright (c) 2026 Asaad Khan.
 # All rights reserved.
+
 name: Build and release
 
+# Manual runs only.
 on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish the VERSION from the selected main-branch revision.
+        description: Publish VERSION as a release (main only).
         required: true
         default: false
         type: boolean
-# Manual runs only. Pushes, pull requests and tags start nothing.
 
 permissions:
   contents: read
@@ -18,52 +19,24 @@ permissions:
 jobs:
   build:
     runs-on: macos-15-intel
-    # Every run keeps a unique group, so a publishing build is never cancelled
-    # or replaced.
-    concurrency:
-      group: alderlakeaudio-build-${{ github.run_id }}
-      cancel-in-progress: false
     outputs:
-      publish: ${{ steps.release-signal.outputs.publish }}
-      version: ${{ steps.release-signal.outputs.version }}
-      source_sha: ${{ steps.release-signal.outputs.source_sha }}
+      version: ${{ steps.version.outputs.version }}
+
     steps:
+      - name: Require main for publishing
+        if: inputs.publish && github.ref != 'refs/heads/main'
+        run: |
+          echo "Releases are only published from main." >&2
+          exit 1
+
       - name: Check out source
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           ref: ${{ github.sha }}
 
-      - name: Determine release eligibility
-        id: release-signal
-        env:
-          MANUAL_PUBLISH: ${{ inputs.publish }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          version=$(tr -d '\n' < VERSION)
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "VERSION is not major.minor.patch" >&2; exit 1; }
-          source_sha=$(git rev-parse HEAD)
-          # Only a manual run with publish enabled publishes.
-          publish=false
-          if [[ "$MANUAL_PUBLISH" == "true" ]]; then
-            publish=true
-          fi
-
-          # Publication is eligible only for a revision contained in main.
-          if [[ "$publish" == "true" ]]; then
-            git fetch --no-tags origin main
-            git merge-base --is-ancestor "$source_sha" origin/main || {
-              echo "Revision $source_sha is not contained in main; refusing to publish." >&2
-              exit 1
-            }
-          fi
-
-          {
-            echo "publish=$publish"
-            echo "version=$version"
-            echo "source_sha=$source_sha"
-          } >> "$GITHUB_OUTPUT"
+      - name: Read version
+        id: version
+        run: echo "version=$(tr -d '\n' < VERSION)" >> "$GITHUB_OUTPUT"
 
       - name: Select Xcode 16.3
         run: |
@@ -71,23 +44,22 @@ jobs:
           xcodebuild -version
           swift --version
 
-      - name: Build and validate release archive
+      - name: Test, build and verify the package
         run: |
+          git rev-parse HEAD
           ./Scripts/build.sh
-          version=$(tr -d '\n' < VERSION)
-          ./Scripts/verify-release.sh "release/AlderLakeAudio-${version}-Sequoia-x86_64.zip"
 
-      - name: Upload release archive
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - name: Upload package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: AlderLakeAudio-release
+          name: AlderLakeAudio-pkg
           if-no-files-found: error
           path: |
-            release/AlderLakeAudio-*-Sequoia-x86_64.zip
-            release/AlderLakeAudio-*-Sequoia-x86_64.zip.sha256
+            release/AlderLakeAudio-*-Sequoia-x86_64.pkg
+            release/AlderLakeAudio-*-Sequoia-x86_64.pkg.sha256
 
   release:
-    if: needs.build.outputs.publish == 'true'
+    if: inputs.publish && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-24.04
     concurrency:
@@ -95,104 +67,62 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: write
+
     steps:
-      - name: Check out the verified source revision
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Check out the built revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          ref: ${{ needs.build.outputs.source_sha }}
+          ref: ${{ github.sha }}
 
-      - name: Download validated release archive
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - name: Download package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: AlderLakeAudio-release
+          name: AlderLakeAudio-pkg
           path: release
-
-      - name: Validate release metadata
-        env:
-          VERSION: ${{ needs.build.outputs.version }}
-          SOURCE_SHA: ${{ needs.build.outputs.source_sha }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$(tr -d '\n' < VERSION)" == "$VERSION" ]]
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          [[ "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]]
-          git fetch --no-tags origin main
-          git merge-base --is-ancestor "$SOURCE_SHA" origin/main
-          archive="release/AlderLakeAudio-${VERSION}-Sequoia-x86_64.zip"
-          checksum="${archive}.sha256"
-          [[ -f "$archive" && -f "$checksum" ]]
-          (cd release && shasum -a 256 -c "AlderLakeAudio-${VERSION}-Sequoia-x86_64.zip.sha256")
-
-          workspace=$(mktemp -d)
-          unzip -q "$archive" -d "$workspace"
-          contents="$workspace/AlderLakeAudio-${VERSION}-Sequoia-x86_64"
-          python3 - "$contents" "$VERSION" "$SOURCE_SHA" <<'PY'
-          import json
-          import pathlib
-          import sys
-          contents = pathlib.Path(sys.argv[1])
-          version = sys.argv[2]
-          source_sha = sys.argv[3]
-          manifest = json.loads((contents / "RELEASE-MANIFEST.json").read_text())
-          assert manifest["version"] == version
-          assert manifest["sourceCommit"] == source_sha
-          assert (contents / "AlderLakeAudio.pkg").is_file()
-          assert (contents / "Uninstall.sh").is_file()
-          assert (contents / "Uninstall.sh").stat().st_mode & 0o111
-          assert not (contents / "Uninstall-AlderLakeAudio.pkg").exists()
-          PY
 
       - name: Create tag and publish release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
-          SOURCE_SHA: ${{ needs.build.outputs.source_sha }}
-          REPOSITORY: ${{ github.repository }}
-        shell: bash
         run: |
           set -euo pipefail
-          tag="v${VERSION}"
-          archive="release/AlderLakeAudio-${VERSION}-Sequoia-x86_64.zip"
-          checksum="${archive}.sha256"
-          asset_name="AlderLakeAudio-${VERSION}-Sequoia-x86_64.zip"
-          checksum_name="${asset_name}.sha256"
+          tag="v$VERSION"
+          pkg="AlderLakeAudio-$VERSION-Sequoia-x86_64.pkg"
 
-          published=$(gh release view "$tag" --json isDraft --jq '.isDraft == false' 2>/dev/null || true)
-          if [[ "$published" == "true" ]]; then
-            echo "Release $tag is already published; refusing to overwrite it." >&2
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          (cd release && sha256sum -c "$pkg.sha256")
+
+          # Release notes are the changelog section for this version.
+          awk -v version="$VERSION" '/^## /{ found = ($2 == version); next } found' CHANGELOG.md > notes.md
+          [[ -s notes.md ]] || { echo "CHANGELOG.md has no section for $VERSION" >&2; exit 1; }
+          cat >> notes.md <<EOF
+
+          Download $pkg and check it against the .sha256 file. It isn't signed with a Developer ID or notarized. Set up the drivers first: [installation](https://github.com/$GITHUB_REPOSITORY/blob/$tag/Docs/Installation.md).
+          EOF
+
+          # Never overwrite a release or move a tag.
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists." >&2
             exit 1
           fi
-          draft=false
-          if [[ "$published" == "false" ]]; then
-            draft=true
-          fi
-
-          if remote_tag=$(git ls-remote origin "refs/tags/$tag" | awk '{print $1}'); [[ -n "$remote_tag" ]]; then
-            git fetch --no-tags origin "refs/tags/$tag:refs/tags/$tag"
-            [[ "$(git rev-list -n1 "$tag")" == "$SOURCE_SHA" ]] || {
-              echo "Existing tag $tag points at a different commit" >&2
-              exit 1
-            }
-          else
+          remote_tag=$(git ls-remote origin "refs/tags/$tag^{}" | awk '{print $1}')
+          if [[ -z "$remote_tag" ]]; then
             git config user.name 'Asaad Khan'
             git config user.email 'developer.asaad@gmail.com'
-            git tag -a "$tag" "$SOURCE_SHA" -m "AlderLakeAudio $VERSION"
+            git tag -a "$tag" "$GITHUB_SHA" -m "AlderLakeAudio $VERSION"
             git push origin "refs/tags/$tag"
+          elif [[ "$remote_tag" != "$GITHUB_SHA" ]]; then
+            echo "Tag $tag already points at a different commit." >&2
+            exit 1
           fi
 
-          if [[ "$draft" == true ]]; then
-            gh release upload "$tag" "$archive" "$checksum" --clobber
-          else
-            gh release create "$tag" "$archive" "$checksum" --draft \
-              --title "AlderLakeAudio $VERSION" \
-              --notes "$(printf 'AlderLakeAudio %s for the MSI Modern 14 C12MO on macOS Sequoia (Intel x86_64).\n\nDownload %s, verify it with the .sha256 file, and follow Installation.md inside the archive. The archive contains the service installer and Uninstall.sh. Install the upstream kexts separately.\n\nThe installer package is not signed with a Developer ID and is not notarized.' "$VERSION" "$asset_name")"
-          fi
+          gh release create "$tag" "release/$pkg" "release/$pkg.sha256" --verify-tag --draft \
+            --title "AlderLakeAudio $VERSION" --notes-file notes.md
 
+          for asset in "$pkg" "$pkg.sha256"; do
+            digest=$(gh release view "$tag" --json assets --jq ".assets[] | select(.name == \"$asset\") | .digest")
+            [[ "$digest" == "sha256:$(sha256sum "release/$asset" | awk '{print $1}')" ]]
+          done
           test "$(gh release view "$tag" --json assets --jq '.assets | length')" -eq 2
-          asset_digest=$(gh release view "$tag" --json assets | jq -r --arg name "$asset_name" '.assets[] | select(.name == $name) | .digest')
-          checksum_digest=$(gh release view "$tag" --json assets | jq -r --arg name "$checksum_name" '.assets[] | select(.name == $name) | .digest')
-          [[ "$asset_digest" == "sha256:$(shasum -a 256 "$archive" | awk '{print $1}')" ]]
-          [[ "$checksum_digest" == "sha256:$(shasum -a 256 "$checksum" | awk '{print $1}')" ]]
           gh release edit "$tag" --draft=false

@@ -3,7 +3,6 @@
 release/
 DerivedData/
 *.pkg
-*.zip
 *.sha256
 *.log
 

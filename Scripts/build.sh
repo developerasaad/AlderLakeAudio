@@ -1,5 +1,7 @@
 #!/bin/zsh
 # Copyright (c) 2026 Asaad Khan. All rights reserved.
+#
+# Tests and builds AudioService, then packages, verifies and checksums the installer in release/.
 set -euo pipefail
 umask 022
 
@@ -9,115 +11,44 @@ version=$(<"$root/VERSION")
     print -u2 'VERSION must use numeric major.minor.patch format.'
     exit 1
 }
+release="$root/release"
+stage="$release/stage"
+name="AlderLakeAudio-$version-Sequoia-x86_64.pkg"
+binary="$root/.build/x86_64-apple-macosx/release/audioservice"
+payload="$stage/root/Library/Application Support/AlderLakeAudio"
+plist='com.asaadkhan.alderlakeaudio.service.plist'
 
-release_root="$root/release"
-out="$release_root/AlderLakeAudio-$version-Sequoia-x86_64"
-stage="$release_root/stage"
-packages="$release_root/packages"
-service_source="$root/AudioService/ProjectVersion.swift"
-service_binary="$root/.build/x86_64-apple-macosx/release/audioservice"
-component_pkg="$packages/AlderLakeAudio-component.pkg"
-product_pkg="$out/AlderLakeAudio.pkg"
-require_tool() {
-    command -v "$1" >/dev/null 2>&1 || { print -u2 "Required tool not found: $1"; exit 1; }
-}
-for tool in git swift codesign pkgbuild productbuild pkgutil ditto shasum plutil python3 xcodebuild; do require_tool "$tool"; done
+for tool in swift codesign pkgbuild productbuild pkgutil plutil shasum; do
+    command -v "$tool" >/dev/null 2>&1 || { print -u2 "Required tool not found: $tool"; exit 1; }
+done
 
-expected_version_source="let audioServiceVersion = \"$version\""
-/usr/bin/grep -Fqx "$expected_version_source" "$service_source" || {
-    print -u2 "AudioService ProjectVersion.swift does not match VERSION ($version)."
+/usr/bin/grep -Fqx "let audioServiceVersion = \"$version\"" "$root/AudioService/ProjectVersion.swift" || {
+    print -u2 "AudioService/ProjectVersion.swift does not match VERSION ($version)."
     exit 1
 }
 
-rm -rf "$out" "$stage" "$packages"
-/bin/mkdir -p "$out" "$packages" \
-    "$stage/root/Library/Application Support/AlderLakeAudio" \
-    "$stage/root/Library/LaunchAgents"
+rm -rf "$stage" "$release/$name" "$release/$name.sha256"
+/bin/mkdir -p "$payload" "$stage/root/Library/LaunchAgents"
 
 swift test --package-path "$root"
 swift build -c release --arch x86_64 --package-path "$root"
+codesign --force --sign - --identifier com.asaadkhan.alderlakeaudio.service "$binary"
 
-codesign --force --sign - --identifier com.asaadkhan.alderlakeaudio.service "$service_binary"
-codesign --verify --strict --verbose=2 "$service_binary"
-file "$service_binary" | grep -q 'x86_64'
-
-cp "$service_binary" "$stage/root/Library/Application Support/AlderLakeAudio/audioservice"
-cp "$root/Packaging/com.asaadkhan.alderlakeaudio.service.plist" "$stage/root/Library/LaunchAgents/"
-cp "$root/Packaging/uninstall.sh" "$stage/root/Library/Application Support/AlderLakeAudio/uninstall.sh"
-cp "$root/NOTICE" "$stage/root/Library/Application Support/AlderLakeAudio/NOTICE"
-cp "$root/LICENSE" "$stage/root/Library/Application Support/AlderLakeAudio/LICENSE"
-printf 'identifier=com.asaadkhan.alderlakeaudio\nversion=%s\nmode=service-only\n' "$version" > "$stage/root/Library/Application Support/AlderLakeAudio/INSTALLATION"
-chmod 755 "$stage/root/Library/Application Support/AlderLakeAudio/audioservice" \
-    "$stage/root/Library/Application Support/AlderLakeAudio/uninstall.sh"
-chmod 644 "$stage/root/Library/Application Support/AlderLakeAudio/LICENSE" \
-    "$stage/root/Library/Application Support/AlderLakeAudio/NOTICE" \
-    "$stage/root/Library/Application Support/AlderLakeAudio/INSTALLATION" \
-    "$stage/root/Library/LaunchAgents/com.asaadkhan.alderlakeaudio.service.plist"
-
+cp "$binary" "$payload/audioservice"
+cp "$root/Packaging/uninstall.sh" "$payload/uninstall.sh"
+cp "$root/LICENSE" "$root/NOTICE" "$payload/"
+printf 'identifier=com.asaadkhan.alderlakeaudio\nversion=%s\nmode=service-only\n' "$version" > "$payload/INSTALLATION"
+cp "$root/Packaging/$plist" "$stage/root/Library/LaunchAgents/"
+chmod 755 "$payload/audioservice" "$payload/uninstall.sh"
+chmod 644 "$payload/LICENSE" "$payload/NOTICE" "$payload/INSTALLATION" "$stage/root/Library/LaunchAgents/$plist"
+plutil -lint "$root/Packaging/$plist"
 sed "s/@VERSION@/$version/g" "$root/Packaging/Distribution.xml.in" > "$stage/Distribution.xml"
-/usr/bin/python3 - "$stage/Distribution.xml" <<'PY'
-import sys
-import xml.etree.ElementTree as ET
-ET.parse(sys.argv[1])
-PY
-plutil -lint \
-    "$root/Packaging/com.asaadkhan.alderlakeaudio.service.plist"
 
 pkgbuild --root "$stage/root" --scripts "$root/Packaging/scripts/install" \
     --identifier com.asaadkhan.alderlakeaudio --version "$version" \
-    --install-location / --ownership recommended "$component_pkg"
+    --install-location / --ownership recommended "$stage/AlderLakeAudio-component.pkg"
 productbuild --distribution "$stage/Distribution.xml" --resources "$root/Packaging/Resources" \
-    --package-path "$packages" "$product_pkg"
+    --package-path "$stage" "$release/$name"
 
-pkgutil --payload-files "$product_pkg" > "$stage/payload-files.txt"
-for required in \
-    './Library/Application Support/AlderLakeAudio/audioservice' \
-    './Library/Application Support/AlderLakeAudio/uninstall.sh' \
-    './Library/Application Support/AlderLakeAudio/INSTALLATION' \
-    './Library/LaunchAgents/com.asaadkhan.alderlakeaudio.service.plist'; do
-    grep -Fqx "$required" "$stage/payload-files.txt" || { print -u2 "Package payload is missing $required"; exit 1; }
-done
-if grep -Eq 'Audio/Plug-Ins/HAL|\.kext(/|$)|Uninstall-AlderLakeAudio.pkg' "$stage/payload-files.txt"; then
-    print -u2 'Unexpected driver or uninstaller package in service-only payload.'
-    exit 1
-fi
-
-cp "$root/Packaging/uninstall.sh" "$out/Uninstall.sh"
-chmod 755 "$out/Uninstall.sh"
-cp "$root/Docs/Installation.md" "$out/Installation.md"
-cp "$root/NOTICE" "$out/NOTICE"
-cp "$root/LICENSE" "$out/LICENSE"
-/usr/bin/python3 - "$root" "$out/RELEASE-MANIFEST.json" "$version" <<'PY'
-import hashlib
-import json
-import pathlib
-import subprocess
-import sys
-root, manifest_path, version = map(pathlib.Path, sys.argv[1:4])
-destination = manifest_path.parent
-def command(*args):
-    return subprocess.check_output(args, text=True).strip()
-def sha256(path):
-    digest = hashlib.sha256()
-    with open(path, "rb") as source:
-        for block in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-manifest = {
-    "version": str(version),
-    "sourceCommit": command("git", "-C", str(root), "rev-parse", "HEAD"),
-    "xcode": command("xcodebuild", "-version").splitlines(),
-    "runtimeDependencies": {"Lilu": "1.7.3", "AppleALC": "1.9.8 (layout 88)", "IntelSSTDMIC": "1.0.8 (layout 7)"},
-    "artifacts": {},
-}
-for name in ("AlderLakeAudio.pkg", "Uninstall.sh"):
-    artifact = destination / name
-    manifest["artifacts"][name] = {"sha256": sha256(artifact)}
-pathlib.Path(destination / "RELEASE-MANIFEST.json").write_text(json.dumps(manifest, indent=2) + "\n")
-PY
-
-(cd "$release_root" && ditto -c -k --keepParent "AlderLakeAudio-$version-Sequoia-x86_64" "AlderLakeAudio-$version-Sequoia-x86_64.zip")
-(cd "$release_root" && shasum -a 256 "AlderLakeAudio-$version-Sequoia-x86_64.zip" > "AlderLakeAudio-$version-Sequoia-x86_64.zip.sha256")
-"$root/Scripts/verify-release.sh" "$release_root/AlderLakeAudio-$version-Sequoia-x86_64.zip"
-
-print "$out"
+"$root/Scripts/verify-pkg.sh" "$release/$name"
+(cd "$release" && shasum -a 256 "$name" > "$name.sha256" && cat "$name.sha256")

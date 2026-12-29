@@ -1,19 +1,19 @@
 # Changelog
 
-## 0.2.0 (unreleased, service-only branch)
+## 0.2.0
 
-- Replace bundled audio drivers with upstream AppleALC layout 88 and IntelSSTDMIC layout 7 as external dependencies.
-- Resolve the two native input devices by their AppleHDA input data sources.
-- Build and package AudioService only. Preserve the earlier stack and attribution in Git history.
-- Build it as one Swift target at the repository root, with the sources grouped by area in `AudioService/`.
-- Stop shipping the license texts of the removed drivers. `NOTICE` records where they are.
-- Add the hardware notes and the diagnostic tools.
+The bundled audio drivers are gone. AlderLakeAudio is now only AudioService, running on upstream AppleALC and IntelSSTDMIC. If you have 0.1.x installed, uninstall it and change your OpenCore setup first; `Docs/Installation.md` has the steps.
+
+- Use upstream AppleALC 1.9.8 (layout 88) and IntelSSTDMIC 1.0.8 (layout 7) instead of the bundled AppleALC layout 200 and TGLDmic.
 - Fix the missed headset mic. Pin 0x19 reports a newly inserted mic only while its input is enabled, and AppleHDA leaves it disabled when idle. AudioService now enables input briefly on insertion, and after an unplug to clear a leftover mic reading. It writes only the pin widget control of node 0x19, only when the pin is parked, and restores it only if unchanged. Earlier releases only read the codec.
 - Replace the fixed 300 ms wait and 700 ms recheck with an immediate check that reads the mic pin every 10 ms for up to 2 s.
 - Keep the selected input across sleep and wake unless the jack state changed.
+- Find the two inputs by their AppleHDA data sources.
 - Remove unused parts: output-routing rules, unused types, codec verb 0xF1C and an unread test fixture.
-- Tested on hardware for plugging and unplugging. Sleep and wake are still untested.
-
+- Build one Swift target from the repository root.
+- Publish the installer itself with a `.sha256` file. There's no ZIP archive or separate `Uninstall.sh` any more, and the old drivers' license texts no longer ship; `NOTICE` records where they are.
+- Add the hardware notes and diagnostic tools.
+- Tested on my laptop for plugging and unplugging. Sleep and wake are still untested.
 
 ## 0.1.4
 

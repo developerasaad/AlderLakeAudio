@@ -1,10 +1,9 @@
 #!/bin/zsh
 # Copyright (c) 2026 Asaad Khan. All rights reserved.
 #
-# Removes the userspace components installed by AlderLakeAudio.pkg. It is the
-# only uninstall implementation: the installed copy and the release-archive
-# Uninstall.sh are the same file. It never touches EFI, OpenCore, kernel
-# extensions, other audio components or system security settings.
+# Removes what the AlderLakeAudio installer put on the system. It never touches
+# EFI, OpenCore, kernel extensions, other audio components or system security
+# settings.
 set -eu
 label='com.asaadkhan.alderlakeaudio.service'
 root='/Library/Application Support/AlderLakeAudio'
@@ -66,7 +65,7 @@ for path in "$root/audioservice" "$root/LICENSE" "$root/NOTICE" "$root/uninstall
     fi
     /bin/rm -f "$path"
 done
-# Earlier 0.2.0 builds also installed a LICENSES folder.
+# Pre-release 0.2.0 builds also installed a LICENSES folder.
 if [[ -e "$root/LICENSES" ]]; then
     [[ -d "$root/LICENSES" && ! -L "$root/LICENSES" ]] || { print -u2 'Refusing to remove unexpected LICENSES path.'; exit 1; }
     /bin/rm -rf "$root/LICENSES"

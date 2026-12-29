@@ -4,7 +4,9 @@ Audio for the MSI Modern 14 C12MO running macOS Sequoia with OpenCore.
 
 I started this project to get the speakers, headphone jack and both microphones working together on this laptop. Releases up to 0.1.4 did that with their own AppleALC layout and digital microphone driver. Upstream AppleALC and IntelSSTDMIC cover the drivers now, so what's left is a small background service. It switches between the internal and headset microphones and works around one codec quirk that made headsets show up as headphones.
 
-0.2.0 isn't released yet. [0.1.4](https://github.com/developerasaad/AlderLakeAudio/releases/tag/v0.1.4) is the last release with the old driver stack.
+**[Download the latest release](https://github.com/developerasaad/AlderLakeAudio/releases/latest)**
+
+If you have 0.1.x installed, follow [Moving from 0.1.x](Docs/Installation.md#moving-from-01x) first. The old driver stack is on the [`legacy`](https://github.com/developerasaad/AlderLakeAudio/tree/legacy) branch.
 
 ## Requirements
 
@@ -38,7 +40,11 @@ On this laptop the headset mic pin only reports a newly plugged mic while input 
 
 ## Installation
 
-Set up the drivers in OpenCore, check that both microphones show up, then install `AlderLakeAudio.pkg` and restart. [Docs/Installation.md](Docs/Installation.md) has the steps.
+1. Set up the drivers in OpenCore and check that both microphones show up.
+2. Download the `.pkg` and its `.sha256` file from [Releases](https://github.com/developerasaad/AlderLakeAudio/releases/latest) and check them with `shasum -a 256 -c`.
+3. Open the package and restart.
+
+[Docs/Installation.md](Docs/Installation.md) has the details.
 
 To remove the service:
 
@@ -65,15 +71,15 @@ swift test
 Scripts/build.sh
 ```
 
-`build.sh` runs the tests, builds the x86_64 service, creates the package and release archive in `release/` and verifies them. To check an archive again:
+`build.sh` runs the tests, builds the x86_64 service, creates the installer in `release/`, verifies it and writes its checksum. To check a package again:
 
 ```sh
-Scripts/verify-release.sh release/AlderLakeAudio-<version>-Sequoia-x86_64.zip
+Scripts/verify-pkg.sh release/AlderLakeAudio-<version>-Sequoia-x86_64.pkg
 ```
 
 The version in `VERSION` has to match `AudioService/ProjectVersion.swift`.
 
-The **Build and release** workflow on GitHub runs the same script. It only runs when started manually, and only publishes revisions that are on `main`.
+Releases come from the **Build and release** workflow on GitHub, which runs the same script. I start it manually, and it only publishes from `main`.
 
 ## Layout
 
