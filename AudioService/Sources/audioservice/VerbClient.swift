@@ -75,6 +75,17 @@ final class VerbClient {
     /// The held provider service, or 0. Owned by this client; do not release.
     var providerService: io_service_t { service }
 
+    // MARK: - The one write
+
+    /// SET_PIN_WIDGET_CONTROL on the mic pin, the only SET verb AudioService
+    /// sends. The node and verb are fixed here, and only the two values of
+    /// MicPinProbe are accepted. False if the write was not sent or failed.
+    func writeMicPinControl(_ value: UInt8) -> Bool {
+        guard value == MicPinProbe.claimedValue || value == MicPinProbe.parkedValue else { return false }
+        let response = callUserClient(nid: HDANode.headsetMic, verb: 0x707, param: UInt32(value))
+        return response != nil && response != ALC_PROVIDER_ERROR_RESPONSE
+    }
+
     // MARK: - Verb conduit (GET verbs only)
 
     /// Send one command through the GET-verb allowlist. nil if the command
@@ -94,8 +105,9 @@ final class VerbClient {
         conduit.get(nid, .pinWidgetControl)
     }
 
-    /// The only transport to the codec. Reached solely through the
-    /// ReadOnlyVerbConduit after its GET-verb allowlist check.
+    /// The only transport to the codec. GET verbs reach it through the
+    /// ReadOnlyVerbConduit after its allowlist check; the one other caller is
+    /// writeMicPinControl.
     private func callUserClient(nid: UInt32, verb: UInt32, param: UInt32) -> UInt32? {
         guard connection != 0 else { return nil }
 
@@ -106,12 +118,12 @@ final class VerbClient {
                                            input, UInt32(input.count),
                                            &output, &outputCount)
         guard kr == KERN_SUCCESS else {
-            Log.shared.error("HDA GET verb failed (kr=\(kr))")
+            Log.shared.error("HDA verb failed (kr=\(kr))")
             return nil
         }
         let value = UInt32(truncatingIfNeeded: output[0])
         if value == ALC_PROVIDER_ERROR_RESPONSE {
-            Log.shared.error("HDA GET verb not executed: AppleALC provider not ready for verbs")
+            Log.shared.error("HDA verb not executed: AppleALC provider not ready for verbs")
         }
         return value
     }
