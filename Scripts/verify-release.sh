@@ -27,12 +27,10 @@ contents="$work/archive/$name"
 expected_top='AlderLakeAudio.pkg
 Installation.md
 LICENSE
-LICENSES
 NOTICE
 RELEASE-MANIFEST.json
 Uninstall.sh'
 [[ "$(/bin/ls -A "$contents")" == "$expected_top" ]] || fail "unexpected release contents: $(/bin/ls -A "$contents" | /usr/bin/tr '\n' ' ')"
-[[ -d "$contents/LICENSES" ]] || fail 'LICENSES is missing'
 find "$contents" -name '.DS_Store' -o -name '*.sha256' | /usr/bin/grep -q . && fail 'unexpected file in the archive'
 
 # Standalone uninstaller.

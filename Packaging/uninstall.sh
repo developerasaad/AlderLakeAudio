@@ -66,6 +66,7 @@ for path in "$root/audioservice" "$root/LICENSE" "$root/NOTICE" "$root/uninstall
     fi
     /bin/rm -f "$path"
 done
+# Earlier 0.2.0 builds also installed a LICENSES folder.
 if [[ -e "$root/LICENSES" ]]; then
     [[ -d "$root/LICENSES" && ! -L "$root/LICENSES" ]] || { print -u2 'Refusing to remove unexpected LICENSES path.'; exit 1; }
     /bin/rm -rf "$root/LICENSES"

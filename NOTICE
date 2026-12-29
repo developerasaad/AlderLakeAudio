@@ -2,39 +2,50 @@ AlderLakeAudio
 Copyright (c) 2026 Asaad Khan. All rights reserved.
 
 The original AlderLakeAudio material is covered by LICENSE. This file records
-the third-party material the project includes, adapts or used as a reference.
-The full license texts are in the LICENSES directory.
+the third-party work the project uses or has used.
 
-Service-only branch
--------------------
-AppleALC and IntelSSTDMIC (https://github.com/qqaoshi888/IntelSSTDMIC)
-are upstream runtime dependencies, installed separately. No driver source,
-firmware or HAL plug-in is bundled on this branch. The attribution and
-license records below refer to the earlier driver stack and the retained
-AudioService implementation. They remain part of the project history.
+This version
+------------
 
-Previously included, modified third-party source
--------------------------------------
+It contains only AlderLakeAudio code. No third-party source, kernel
+extension, plug-in or firmware is in the repository or in its packages, so no
+third-party license text ships with them.
+
+Lilu and AppleALC (https://github.com/acidanthera) and IntelSSTDMIC
+(https://github.com/qqaoshi888/IntelSSTDMIC) are needed at run time and are
+installed separately.
+
+AudioService reaches the codec through AppleALC's ALCUserClientProvider
+kernel interface. The class name, the method selector and the provider's
+place in the IORegistry are AppleALC's (BSD-3-Clause, Copyright (c)
+2016-2017, vit9696).
+
+Earlier releases
+----------------
+
+Releases up to 0.1.4 were a driver stack and included the material below.
+Their license texts are in the LICENSES directory of those revisions, for
+example at tag v0.1.4, and in their release archives.
+
 AppleALC
     Copyright (c) 2016-2017, vit9696. BSD-3-Clause.
     Source: https://github.com/acidanthera/AppleALC
     Baseline: commit ff01db21749271916d44605503499ceaa61d94b2.
-    The AppleALC kext source code is unchanged from the baseline. This
+
+    The AppleALC kext source code was unchanged from the baseline. This
     project reduced the codec resources to the Realtek ALC256, removed the
     AppleALCU build target, the codec dumps of other machines, the wiki-table
     tool and the standalone alc-verb tool (see "Removed separately licensed
     material" below), and changed the resource and project files listed
-    below. AppleALC keeps its name and bundle identifier. The ALCUserClient
-    and ALCUserClientProvider kernel interface that AudioService uses is part
-    of the kext and remains under BSD-3-Clause.
-    - Resources/ALC256/layout200.xml and Resources/ALC256/Platforms200.xml are
-      adapted from the upstream ALC256 layouts (layout 88, 95, 97 and
-      Platforms 67, 99) and remain under AppleALC's BSD-3-Clause license.
+    below. AppleALC kept its name and bundle identifier.
+
+    - Resources/ALC256/layout200.xml and Resources/ALC256/Platforms200.xml
+      were adapted from the upstream ALC256 layouts (layout 88, 95, 97 and
+      Platforms 67, 99) under AppleALC's BSD-3-Clause license.
     - Resources/ALC256/Info.plist, Resources/Controllers.plist,
       Resources/PinConfigs.kext/Contents/Info.plist and
-      AppleALC.xcodeproj/project.pbxproj are modified upstream files and
-      remain under AppleALC's BSD-3-Clause license.
-    License text: LICENSES/AppleALC-BSD-3-Clause.txt
+      AppleALC.xcodeproj/project.pbxproj were modified upstream files under
+      AppleALC's BSD-3-Clause license.
 
 TGLDmic
     Copyright (c) 2026, Konstantinos (labrouss) and TGLDmic contributors.
@@ -43,37 +54,38 @@ TGLDmic
     fork https://github.com/rodrigosalesf/TGLDmic-Enhanced.
     Baseline: TGLDmic-Enhanced commit e62f80525aa4ace3ac341df7b128c802266e5cd9,
     which contains the labrouss/TGLDmic history up to commit d13dafa.
-    TGLDmic keeps its name and bundle identifiers.
-    - Upstream files modified by this project carry a header that names the
+    TGLDmic kept its name and bundle identifiers.
+
+    - Upstream files modified by this project carried a header that named the
       upstream copyright holders and BSD-3-Clause license, followed by
       "Modifications: Copyright (c) 2026 Asaad Khan". The upstream code in
-      those files remains under BSD-3-Clause.
-    - Files added by this project carry an "Asaad Khan. All rights reserved."
-      header and are covered by LICENSE. None of their names appears in the
-      upstream TGLDmic or TGLDmic-Enhanced histories, and a line comparison
-      against the upstream baseline, Linux and Sound Open Firmware found no
-      copied code text.
-    - Exception: the IPC3 message words in kext/TGLDmic/DmicHardwareProfile.hpp
-      (named MsiDmicProfile.hpp up to release 0.1.3) were recorded from Linux on the MSI Modern 14 C12MO. They are identical
-      to the words in the upstream AcerDmicProfile.hpp, because both machines
-      run the same firmware and topology. That data remains attributed to the
-      upstream TGLDmic contributors under BSD-3-Clause.
-    License text: LICENSES/TGLDmic-BSD-3-Clause.txt
+      those files was under BSD-3-Clause.
+    - Files added by this project carried an "Asaad Khan. All rights
+      reserved." header and were covered by LICENSE. None of their names
+      appeared in the upstream TGLDmic or TGLDmic-Enhanced histories, and a
+      line comparison against the upstream baseline, Linux and Sound Open
+      Firmware found no copied code text.
+    - Exception: the IPC3 message words in
+      kext/TGLDmic/DmicHardwareProfile.hpp (named MsiDmicProfile.hpp up to
+      release 0.1.3) were recorded from Linux on the MSI Modern 14 C12MO.
+      They are identical to the words in the upstream AcerDmicProfile.hpp,
+      because both machines run the same firmware and topology. That data
+      remains attributed to the upstream TGLDmic contributors under
+      BSD-3-Clause.
 
-Previously included, unmodified binary
----------------------------
 sof-adl.ri (TGLDmic/firmware/intel/sof-adl.ri)
     Intel-signed Sound Open Firmware 2.2.0-57864 from
-    https://github.com/thesofproject/sof-bin, embedded in TGLDmic.kext.
+    https://github.com/thesofproject/sof-bin, embedded unmodified in
+    TGLDmic.kext.
     Copyright (c) 2015-2019 Intel Corporation.
-    License text: LICENSES/Intel-SOF-Firmware.txt
 
-Former build prerequisites, not distributed
-------------------------------------
-Lilu and MacKernelSDK (https://github.com/acidanthera), obtained at build
-time at the commits recorded in Dependencies.lock. They are neither modified
-nor bundled. AppleALC requires Lilu at run time; it is installed separately
-through OpenCore.
+Lilu and MacKernelSDK
+    https://github.com/acidanthera. Fetched at build time at the commits
+    recorded in Dependencies.lock, neither modified nor bundled.
+
+The AppleALC and TGLDmic sources began as snapshots of the baseline commits
+above, not as clones of the upstream Git history. This project's changes are
+recorded in its Git history.
 
 Removed separately licensed material
 ------------------------------------
@@ -92,7 +104,8 @@ project built alc-verb as a side product, but no AlderLakeAudio release
 archive or installer package contained it, and neither AudioService nor the
 installer used it. GitHub's automatic source archives of those tags contain
 the files as part of the repository. Release 0.1.3 removes the files and the
-alc-verb build target. No GPL-licensed material remains in the repository.
+alc-verb build target. No GPL-licensed material has been in the repository
+since.
 MicFix
 ------
 MicFix by WingLim (https://github.com/WingLim/MicFix), revision
@@ -109,6 +122,10 @@ as derived from MicFix:
 - the use of the CoreAudio output DataSource property as a jack trigger, in
   AudioService/Sources/audioservice/Listener.swift;
 - the constant name ALCVERB_PROVIDER.
+
+The paths above are the ones those revisions used. VerbClient.swift and
+Identity.swift are now in AudioService/Hardware/, and Listener.swift is in
+AudioService/Audio/.
 That record applies to those revisions and is not withdrawn.
 From release 0.1.3:
 - VerbClient.swift: open(), close(), providerService and callUserClient, and
@@ -119,12 +136,12 @@ From release 0.1.3:
   documentation and the IORegistry of the target machine. It received a copy
   of the AudioService package with only those members removed, and was
   instructed not to read MicFix, alc-verb, the repository checkout or its Git
-  history. The rest of both files was written for this project and is
-  unchanged.
+  history. The rest of both files was written for this project and was not
+  changed by the rewrite.
 - HDAVerb.swift: the constant is renamed alcUserClientProviderClass. Its
   value "ALCUserClientProvider" and the selector 0 are AppleALC's interface
   identifiers.
-- Listener.swift: the code is unchanged. The idea of treating a DataSource
+- Listener.swift: the code was not changed. The idea of treating a DataSource
   change as a jack event came from MicFix; the listener code, which resolves
   the combined AppleHDA output, manages its registrations, handles coreaudiod
   restarts and also observes JackIsConnected, was written for this project.
@@ -135,8 +152,3 @@ IOKit API and AppleALC's interface fix the form of the code, the rewritten
 code has the same structure as the previous code. The process is not
 presented as a formal clean-room procedure. No MicFix code that writes codec
 state, and no MicFix codec values, were ever used.
-Provenance
-----------
-The AppleALC and TGLDmic sources began as snapshots of the baseline commits
-above, not as clones of the upstream Git history. This project's changes are
-recorded in its Git history.

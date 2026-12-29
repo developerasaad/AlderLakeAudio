@@ -3,18 +3,13 @@ Copyright (c) 2026 Asaad Khan. All rights reserved.
 Scope
 
 This license covers the original AlderLakeAudio material written for this
-project ("Project Material"):
+project ("Project Material"): AudioService, its tests and diagnostic tools,
+the project scripts, the packaging and installer resources, and the project
+documentation.
 
-- AudioService, the project scripts, the packaging and installer resources,
-  and the project documentation;
-- the files in TGLDmic that this project added, which carry an
-  "Asaad Khan. All rights reserved." header;
-- Asaad Khan's modifications to third-party files, which those files mark as
-  "Modifications: Copyright (c) 2026 Asaad Khan".
-
-It does not cover third-party material. AppleALC, TGLDmic and the Intel
-firmware keep their own licenses, listed in NOTICE and in the LICENSES
-directory. Nothing in this license limits the rights those licenses grant.
+It does not cover third-party material. This version includes none; NOTICE
+records what earlier releases included. Nothing in this license limits the
+rights that third-party licenses grant.
 
 Terms
 
@@ -26,6 +21,10 @@ Permission is granted to install and use official AlderLakeAudio compiled
 releases for personal, non-commercial use.
 
 Earlier revisions
+
+Earlier revisions keep the LICENSE file they were published with, including
+its coverage of the files this project added to TGLDmic and of its
+modifications to third-party files.
 
 Revisions of this repository up to and including commit
 652a7675dd39e8c64be90359ed9385cf38ab53f3 (release 0.1.1) labelled some

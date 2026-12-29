@@ -44,7 +44,6 @@ file "$service_binary" | grep -q 'x86_64'
 cp "$service_binary" "$stage/root/Library/Application Support/AlderLakeAudio/audioservice"
 cp "$root/Packaging/com.asaadkhan.alderlakeaudio.service.plist" "$stage/root/Library/LaunchAgents/"
 cp "$root/Packaging/uninstall.sh" "$stage/root/Library/Application Support/AlderLakeAudio/uninstall.sh"
-cp -R "$root/LICENSES" "$stage/root/Library/Application Support/AlderLakeAudio/LICENSES"
 cp "$root/NOTICE" "$stage/root/Library/Application Support/AlderLakeAudio/NOTICE"
 cp "$root/LICENSE" "$stage/root/Library/Application Support/AlderLakeAudio/LICENSE"
 printf 'identifier=com.asaadkhan.alderlakeaudio\nversion=%s\nmode=service-only\n' "$version" > "$stage/root/Library/Application Support/AlderLakeAudio/INSTALLATION"
@@ -88,7 +87,6 @@ chmod 755 "$out/Uninstall.sh"
 cp "$root/Docs/Installation.md" "$out/Installation.md"
 cp "$root/NOTICE" "$out/NOTICE"
 cp "$root/LICENSE" "$out/LICENSE"
-cp -R "$root/LICENSES" "$out/LICENSES"
 /usr/bin/python3 - "$root" "$out/RELEASE-MANIFEST.json" "$version" <<'PY'
 import hashlib
 import json
