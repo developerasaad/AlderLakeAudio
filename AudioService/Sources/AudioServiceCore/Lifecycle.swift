@@ -3,7 +3,7 @@
 
 import Foundation
 public enum LifecycleTiming {
-    /// Verb-client open attempts, ms after agent start: 6 attempts, the last
+    /// Verb-client open attempts, ms after service start: 6 attempts, the last
     /// 8 s after start (the open deadline).
     public static let verbOpenOffsetsMs: [Int] = [0, 500, 1_000, 2_000, 4_000, 8_000]
 
@@ -17,18 +17,6 @@ public enum LifecycleTiming {
 
     /// Settle after kIOMessageSystemHasPoweredOn before the wake trigger.
     public static let wakeSettleMs = 1_000
-
-    /// Worst case from agent start to the published boot Jack_State: the last
-    /// open attempt, then one full classification. 8000 + 1000 = 9000 ms.
-    public static var bootWorstCaseMs: Int {
-        verbOpenDeadlineMs + ObservationalTiming.maxElapsedMs
-    }
-
-    /// Worst case from the wake notification to the published Jack_State:
-    /// settle, then one full classification. 1000 + 1000 = 2000 ms.
-    public static var wakeWorstCaseMs: Int {
-        wakeSettleMs + ObservationalTiming.maxElapsedMs
-    }
 }
 
 /// GET_PIN_SENSE bit 31: Presence Detect (HDA specification 7.3.3.15).

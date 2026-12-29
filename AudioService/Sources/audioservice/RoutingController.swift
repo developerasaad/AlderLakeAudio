@@ -13,7 +13,7 @@ final class RoutingController {
 
     private var evaluationQueued = false
     /// The transition the queued evaluation stands for, nil for CoreAudio
-    /// notifications only. Precedence when coalesced: start > wake > jack.
+    /// notifications only. Precedence when coalesced: start > jack.
     private var queuedKind: TransitionKind?
     private var queuedReasons: [String] = []
 
@@ -29,7 +29,7 @@ final class RoutingController {
     private var transitionAtMs = 0
     private var deadlineItem: DispatchWorkItem?
     private var windowItem: DispatchWorkItem?
-    /// Set by stop(): no evaluation, timer or notification acts after it, so
+    /// Set by stop(): no evaluation, timer or notification acts after it.
     private var stopped = false
 
     /// One monotonic clock for the pending model and its timers.
@@ -43,7 +43,7 @@ final class RoutingController {
     func start() {
         ca.onEvent = { [weak self] e in self?.coreAudioEvent(e) }
         ca.start()
-        Log.shared.event("routing coordinator started (event-driven; no polling, no audio stream)")
+        Log.shared.event("input routing started (event-driven; no polling, no audio stream)")
         queueEvaluation(kind: .start, reason: TransitionKind.start.rawValue)
     }
 
@@ -84,8 +84,7 @@ final class RoutingController {
 
     private static func rank(_ k: TransitionKind?) -> Int {
         switch k {
-        case .start?: return 3
-        case .wake?: return 2
+        case .start?: return 2
         case .jack?: return 1
         case nil: return 0
         }
@@ -110,11 +109,8 @@ final class RoutingController {
                              "internal mic \(RoutingController.describe(resolved.internalMic))" +
                              "; output not managed (native AppleHDA/macOS)")
         }
-        // The default output and system output are not read: the input
-        // The input routing decision does not depend on output defaults.
-        return RouteInputs(jack: jackState, defaultOutput: nil,
-                           defaultInput: snap.defaultInput, defaultSysout: nil,
-                           available: snap.available, local: resolved.devices,
+        return RouteInputs(jack: jackState, defaultInput: snap.defaultInput,
+                           available: snap.available, roles: resolved.roles,
                            jackChanged: jackChanged)
     }
 
@@ -134,29 +130,25 @@ final class RoutingController {
             observe(s, x, now: now, reason: reason)
         } else {
             // Only before the start transition has been evaluated.
-            apply(coordinatorAction(x), x, reason: reason)
+            apply(inputToSet(x), x, reason: reason)
         }
     }
 
     /// Apply a physical state transition or the startup state.
     private func transition(_ k: TransitionKind, _ x: RouteInputs, now: Int, reason: String) {
         let step = beginPending(prev: session, x, kind: k, nowMs: now)
-        log(step.notes, x)
+        log(step.note, x)
         session = step.session
         transitionKind = k
         transitionAtMs = now
-        apply(step.action, x, reason: reason)
+        apply(step.setInput, x, reason: reason)
 
         retryGeneration += 1
         deadlineItem?.cancel()
         deadlineItem = nil
-        if k != .jack {
-            windowItem?.cancel()
-            windowItem = nil
-        }
         if k == .start { scheduleWindowReport(atMs: step.session.windowEndMs) }
 
-        guard let p = step.session.pendingIn else { return }
+        guard let p = step.session.pending else { return }
         let deadline = p.deadlineMs
         Log.shared.event("input target \"\(p.target)\" not published yet; retrying up to " +
                          "\(RetryPolicy.maxAttempts) times within \(RetryPolicy.windowSeconds) s and on " +
@@ -168,14 +160,14 @@ final class RoutingController {
     /// Re-evaluate a pending route after a CoreAudio notification or bounded retry.
     private func observe(_ s: PendingSession, _ x: RouteInputs, now: Int, reason: String) {
         let step = observePending(s, x, nowMs: now)
-        if step.session.inp.manual && !s.inp.manual {
-            Log.shared.event("Manual_Selection of the default input: \"\(x.defaultInput ?? "none")\"; " +
-                             "kept until the next Jack_State transition (10.8)")
+        if step.session.watch.manual && !s.watch.manual {
+            Log.shared.event("manual selection of the default input: \"\(x.defaultInput ?? "none")\"; " +
+                             "kept until the next Jack_State transition")
         }
-        log(step.notes, x)
+        log(step.note, x)
         session = step.session
-        apply(step.action, x, reason: reason)
-        if !step.session.hasPending {
+        apply(step.setInput, x, reason: reason)
+        if step.session.pending == nil {
             deadlineItem?.cancel()
             deadlineItem = nil
         }
@@ -183,31 +175,28 @@ final class RoutingController {
 
     // MARK: - Pending-target log (each note once)
 
-    private func log(_ notes: [PendingNote], _ x: RouteInputs) {
-        for n in notes {
-            let d = "input"
-            let cur = x.defaultInput ?? "none"
-            switch n.reason {
-            case .applied:
-                Log.shared.event("\(d) target \"\(n.issued ?? n.target)\" is published; applying it " +
-                                 "\(nowMs() - transitionAtMs) ms after the \(transitionKind.rawValue) transition")
-            case .reached:
-                Log.shared.event("\(d) default is already the target \"\(cur)\"; pending target done")
-            case .manual:
-                Log.shared.event("\(d) pending target \"\(n.target)\" dropped: a Manual_Selection " +
-                                 "changed the default to \"\(cur)\" (10.8)")
-            case .superseded:
-                Log.shared.event("\(d) pending target \"\(n.target)\" dropped: superseded " +
-                                 "(new transition, or the rules no longer pick it; default \"\(cur)\")")
-            case .expired:
-                recordedFailures += 1
-                Log.shared.error("routing failure: \(d) target \"\(n.target)\" was not published within " +
-                                 "\(PendingBounds.ms(transitionKind)) ms of the \(transitionKind.rawValue) " +
-                                 "transition; keeping \"\(cur)\" (failures so far: \(recordedFailures))")
-            }
+    private func log(_ note: PendingNote?, _ x: RouteInputs) {
+        guard let n = note else { return }
+        let cur = x.defaultInput ?? "none"
+        switch n.reason {
+        case .applied:
+            Log.shared.event("input target \"\(n.issued ?? n.target)\" is published; applying it " +
+                             "\(nowMs() - transitionAtMs) ms after the \(transitionKind.rawValue) transition")
+        case .reached:
+            Log.shared.event("input default is already the target \"\(cur)\"; pending target done")
+        case .manual:
+            Log.shared.event("input pending target \"\(n.target)\" dropped: a manual selection " +
+                             "changed the default to \"\(cur)\"")
+        case .superseded:
+            Log.shared.event("input pending target \"\(n.target)\" dropped: superseded " +
+                             "(new transition, or the rules no longer pick it; default \"\(cur)\")")
+        case .expired:
+            recordedFailures += 1
+            Log.shared.error("routing failure: input target \"\(n.target)\" was not published within " +
+                             "\(PendingBounds.ms(transitionKind)) ms of the \(transitionKind.rawValue) " +
+                             "transition; keeping \"\(cur)\" (failures so far: \(recordedFailures))")
         }
     }
-
 
     private func scheduleRetry(attempt: Int, planStart: DispatchTime, generation: Int) {
         guard let delay = RetryPolicy.delay(forAttempt: attempt) else { return }
@@ -218,14 +207,14 @@ final class RoutingController {
 
     private func retry(attempt: Int, planStart: DispatchTime, generation: Int) {
         // A newer transition owns the routing now, or nothing is pending.
-        guard generation == retryGeneration, let s = session, s.hasPending else { return }
+        guard generation == retryGeneration, let s = session, s.pending != nil else { return }
         observe(s, currentInputs(jackChanged: false), now: nowMs(),
                 reason: "retry \(attempt)/\(RetryPolicy.maxAttempts)")
-        guard let after = session, after.hasPending else { return }
+        guard let pending = session?.pending else { return }
         if attempt >= RetryPolicy.maxAttempts {
             Log.shared.event("target still not published after \(RetryPolicy.maxAttempts) retries in " +
-                             "\(RetryPolicy.windowSeconds) s (10.14); waiting for a CoreAudio notification " +
-                             "until the deadline in \(max(0, (after.nextDeadlineMs ?? 0) - nowMs())) ms")
+                             "\(RetryPolicy.windowSeconds) s; waiting for a CoreAudio notification " +
+                             "until the deadline in \(max(0, pending.deadlineMs - nowMs())) ms")
             return
         }
         scheduleRetry(attempt: attempt + 1, planStart: planStart, generation: generation)
@@ -244,15 +233,14 @@ final class RoutingController {
         guard let s = session else { return }
         let step = expirePending(s, nowMs: nowMs())
         let x = currentInputs(jackChanged: false)
-        log(step.notes, x)
+        log(step.note, x)
         session = step.session
-        // expirePending drops every target whose deadline has passed, so a
-        // remaining one has a later deadline: at most one more timer.
-        if let next = step.session.nextDeadlineMs { scheduleDeadline(atMs: next) }
+        // A target still pending has a later deadline: time it again.
+        if let next = step.session.pending?.deadlineMs { scheduleDeadline(atMs: next) }
     }
 
     /// One report at the end of the start window (15 s after start): which
-    /// local roles or the Jack_State payload are still missing (12.3).
+    /// input roles or the Jack_State are still missing.
     /// Routing continues on CoreAudio notifications afterwards.
     private func scheduleWindowReport(atMs ms: Int) {
         windowItem?.cancel()
@@ -286,11 +274,11 @@ final class RoutingController {
 
     // MARK: - Issue
 
-    /// Issue a CoordinatorAction: the default input only. The type has no
-    /// output field, and CoreAudioSystem has no output setter.
-    private func apply(_ a: CoordinatorAction, _ x: RouteInputs, reason: String) {
+    /// Set the default input, the only thing AudioService changes;
+    /// CoreAudioSystem has no output setter.
+    private func apply(_ input: UID?, _ x: RouteInputs, reason: String) {
         let state = "jack=\(x.jack.rawValue) changed=\(x.jackChanged) in=\(x.defaultInput ?? "none")"
-        guard let i = a.setInput else {
+        guard let i = input else {
             Log.shared.info("[\(reason)] no change (\(state))")
             return
         }
@@ -312,7 +300,7 @@ final class RoutingController {
         String(decoding: [24, 16, 8, 0].map { UInt8((v >> UInt32($0)) & 0xff) }, as: UTF8.self)
     }
 
-    /// Print what the coordinator sees and would do. Sets nothing, and reads
+    /// Print what AudioService sees and would do. Sets nothing, and reads
     /// no output default.
     static func printStatus() {
         let ca = CoreAudioSystem()
@@ -320,7 +308,7 @@ final class RoutingController {
         let resolved = resolveLocalDevices(snap.devices)
         let state: JackState = .unknown
         print("AudioService routing diagnostic: input-only")
-        print("output: NOT MANAGED (native AppleHDA/macOS). The coordinator never sets, reads or listens to " +
+        print("output: NOT MANAGED (native AppleHDA/macOS). AudioService never sets, reads or listens to " +
               "the default output or the default system output, and never retries an output.")
         print("jack state: \(state.rawValue) (available only in the running service)")
         print("default input: \(snap.defaultInput ?? "none")")
@@ -328,19 +316,19 @@ final class RoutingController {
               "internal mic \(RoutingController.describe(resolved.internalMic))")
         print("AppleHDA output (informational, never set): \(RoutingController.describe(resolved.output))")
         for d in snap.devices.sorted(by: { $0.uid < $1.uid }) {
-            let loc = resolved.devices.locality(d.uid)?.rawValue ?? "?"
+            let loc = resolved.roles.builtIn.contains(d.uid) ? "Local" : "External"
             let src = d.outputDataSources.isEmpty ? "" :
                 " outDataSources=[\(d.outputDataSources.map(RoutingController.fourCCString).joined(separator: ","))]"
             let inputSrc = d.inputDataSources.isEmpty ? "" :
                 " inDataSources=[\(d.inputDataSources.map(RoutingController.fourCCString).joined(separator: ","))]"
             print("  [\(loc)] \(d.uid) in=\(d.hasInputStreams) out=\(d.hasOutputStreams)\(src)\(inputSrc)")
         }
-        print("pending-target bounds: start \(PendingBounds.startMs) ms, wake \(PendingBounds.wakeMs) ms, " +
+        print("pending-target bounds: start \(PendingBounds.startMs) ms, " +
               "jack \(PendingBounds.jackMs) ms; retries \(RetryPolicy.maxAttempts) within \(RetryPolicy.windowSeconds) s")
         func row(_ j: JackState, _ jc: Bool) -> String {
-            let x = RouteInputs(jack: j, defaultOutput: nil, defaultInput: snap.defaultInput, defaultSysout: nil,
-                                available: snap.available, local: resolved.devices, jackChanged: jc)
-            return "input=\(coordinatorAction(x).setInput ?? "-") retry=\(unavailableInputTarget(x) ?? "-")"
+            let x = RouteInputs(jack: j, defaultInput: snap.defaultInput,
+                                available: snap.available, roles: resolved.roles, jackChanged: jc)
+            return "input=\(inputToSet(x) ?? "-") retry=\(unavailableInputTarget(x) ?? "-")"
         }
         print("now (Jack_State \(state.rawValue)): jackChanged=true: \(row(state, true)); " +
               "jackChanged=false: \(row(state, false))")

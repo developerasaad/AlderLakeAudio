@@ -83,6 +83,17 @@ final class SourceNoWriteTests: XCTestCase {
         XCTAssertTrue(conduits.first?.hasPrefix("audioservice/VerbClient.swift:") ?? false)
     }
 
+    /// AudioService sets one CoreAudio property, the default input, and names
+    /// no output default.
+    /// **Validates: Requirements 4.8, 5.1**
+    func testTheOnlyCoreAudioWriteIsTheDefaultInput() throws {
+        let lines = try sourceLines()
+        let writes = hits(lines, "AudioObjectSetPropertyData\\(")
+        XCTAssertEqual(writes.count, 1, "\(writes)")
+        XCTAssertTrue(writes.first?.hasPrefix("audioservice/CoreAudioSystem.swift:") ?? false, "\(writes)")
+        XCTAssertEqual(hits(lines, "kAudioHardwarePropertyDefault(System)?OutputDevice"), [])
+    }
+
     /// The AppleALC provider class name is defined once and is the only name
     /// the verb client matches.
     func testProviderClassNameIsAppleALCIdentifier() throws {
@@ -97,7 +108,7 @@ final class SourceNoWriteTests: XCTestCase {
         XCTAssertEqual(hits(lines, "ALCVERB_PROVIDER"), [])
     }
 
-    /// The checks themselves catch the opcodes the old agent used.
+    /// The checks themselves catch the known write forms.
     func testPatternsDetectKnownWriteForms() {
         let old = ["let SET_PIN_WIDGET_CONTROL: UInt32 = 0x707", "x = 0x500", "y = 0x0400 ", "0x70c)",
                    "0x300", "writeCoef(0x45, 0xd089)", ".setPinCtl(nid: 0x19, value: 0x24)"]
@@ -106,7 +117,7 @@ final class SourceNoWriteTests: XCTestCase {
                         + hits(lines, "\\bSET_[A-Z_]+|setPinCtl|setEAPD|[Cc][Oo][Ee][Ff]"))
         XCTAssertEqual(found.count, old.count, "\(found)")
         // GET verbs and the values in the sources are not flagged.
-        let ok = ["0xF09", "0xF07", "0xF1C", "0x8000_0000", "0xE000_02BC", "0x51C8", "0x14", "0x7f"]
+        let ok = ["0xF09", "0xF07", "0x8000_0000", "0xE000_02BC", "0x51C8", "0x14", "0x7f"]
             .enumerated().map { Line(file: "t", number: $0.offset, text: $0.element) }
         XCTAssertEqual(hits(ok, "0[xX]0*[3457][0-9A-Fa-f]{2}([^0-9A-Fa-f_]|$)"), [])
     }

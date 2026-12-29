@@ -17,7 +17,7 @@ final class VerbClient {
             self?.callUserClient(nid: nid, verb: verb, param: param)
         }
         c.onRefused = { command, why in
-            Log.shared.error(String(format: "refused HDA command 0x%08X (%@): only GET 0xF09/0xF07/0xF1C are allowed",
+            Log.shared.error(String(format: "refused HDA command 0x%08X (%@): only GET 0xF09/0xF07 are allowed",
                                     command, "\(why)"))
         }
         return c
@@ -87,13 +87,6 @@ final class VerbClient {
     }
 
     // MARK: - Verb conduit (GET verbs only)
-
-    /// Send one command through the GET-verb allowlist. nil if the command
-    /// is refused (never sent), the call failed, or AppleALC returned its
-    /// error value.
-    func sendVerbRaw(_ command: UInt32) -> UInt32? {
-        conduit.sendVerbRaw(command)
-    }
 
     /// GET_PIN_SENSE on `nid`: the raw 32-bit response, or nil.
     func pinSense(_ nid: UInt32) -> UInt32? {

@@ -3,8 +3,8 @@
 
 import Foundation
 import AudioServiceCore
-/// Owns the complete userspace lifecycle: one jack observer, one routing
-/// controller, one power notifier, and direct in-process state transfer.
+/// Owns the service lifecycle: the jack observer, the routing controller and
+/// the in-process state transfer between them.
 final class AudioService {
     private let observer = JackObserver()
     private let routing = RoutingController()

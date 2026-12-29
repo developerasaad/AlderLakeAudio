@@ -26,8 +26,8 @@ final class Listener {
     /// A jack-relevant property changed on the combined output (main queue).
     var onJackEvent: ((JackEventSource) -> Void)?
     /// The combined output was (re)registered after a device-list change or a
-    /// coreaudiod restart. Events in the gap may have been missed, so the
-    /// Agent runs one reconcile read. Not called from start() or on a wake
+    /// coreaudiod restart. Events in the gap may have been missed, so
+    /// JackObserver reads the jack once. Not called from start() or on a wake
     /// refresh, because the boot and wake checks follow those directly.
     var onReregistered: (() -> Void)?
 
@@ -35,20 +35,15 @@ final class Listener {
     private(set) var deviceUID: String?
 
     private let listeners = ListenerRegistry(backend: CoreAudioListenerBackend())
+    /// Device reads only; its own listeners are never started.
+    private let ca = CoreAudioSystem()
 
     private let system = AudioObjectID(kAudioObjectSystemObject)
 
-    private static func address(_ selector: AudioObjectPropertySelector,
-                                _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal)
-        -> AudioObjectPropertyAddress {
-        AudioObjectPropertyAddress(mSelector: selector, mScope: scope,
-                                   mElement: kAudioObjectPropertyElementMain)
-    }
-
-    private var dataSourceAddr = Listener.address(kAudioDevicePropertyDataSource, kAudioDevicePropertyScopeOutput)
-    private var jackAddr = Listener.address(kAudioDevicePropertyJackIsConnected, kAudioDevicePropertyScopeOutput)
-    private var devicesAddr = Listener.address(kAudioHardwarePropertyDevices)
-    private var restartAddr = Listener.address(kAudioHardwarePropertyServiceRestarted)
+    private var dataSourceAddr = CoreAudioSystem.address(kAudioDevicePropertyDataSource, kAudioDevicePropertyScopeOutput)
+    private var jackAddr = CoreAudioSystem.address(kAudioDevicePropertyJackIsConnected, kAudioDevicePropertyScopeOutput)
+    private var devicesAddr = CoreAudioSystem.address(kAudioHardwarePropertyDevices)
+    private var restartAddr = CoreAudioSystem.address(kAudioHardwarePropertyServiceRestarted)
 
     private func key(_ object: AudioObjectID, _ addr: AudioObjectPropertyAddress) -> ListenerKey {
         ListenerKey(object: object, address: PropertyAddress(addr))
@@ -83,13 +78,11 @@ final class Listener {
     /// Re-resolve the combined output and (re)register on it if it changed.
     /// `force` re-registers even when the same device is found (after a
     /// coreaudiod restart the old registrations are not trusted).
-    /// Returns true iff a new registration was made.
-    @discardableResult
-    func refresh(notify: Bool, force: Bool) -> Bool {
-        switch resolveCombinedOutput(enumerateDevices()) {
+    func refresh(notify: Bool, force: Bool) {
+        switch resolveCombinedOutput(ca.enumerateDevices()) {
         case let .found(info, match):
             if !force, info.objectID == device, info.uid == deviceUID {
-                return false
+                return
             }
             unbindDevice()
             bindDevice(info.objectID, uid: info.uid)
@@ -97,18 +90,15 @@ final class Listener {
             Log.shared.event("jack trigger on \"\(info.uid)\" (id \(info.objectID), matched by \(match.rawValue), " +
                              "JackIsConnected \(jackRegistered ? "registered" : "absent"))")
             if notify { onReregistered?() }
-            return true
         case .notFound:
             if device != 0 {
                 Log.shared.event("combined output \"\(deviceUID ?? "?")\" disappeared; jack trigger paused")
                 unbindDevice()
             }
             Log.shared.info("combined AppleHDA output ('ispk' or 'hdpn') not found; waiting for a device-list change")
-            return false
         case let .ambiguous(uids):
             unbindDevice()
             Log.shared.error("combined output ambiguous (\(uids.joined(separator: ", "))); no jack trigger registered")
-            return false
         }
     }
 
@@ -137,54 +127,12 @@ final class Listener {
     /// Current output data source of the combined device, or nil.
     func currentDataSource() -> UInt32? {
         guard device != 0 else { return nil }
-        return readUInt32(device, &dataSourceAddr)
+        return ca.readUInt32(device, &dataSourceAddr)
     }
 
     /// kAudioDevicePropertyJackIsConnected, or nil when the device lacks it.
     func jackIsConnected() -> Bool? {
         guard device != 0, AudioObjectHasProperty(device, &jackAddr) else { return nil }
-        return readUInt32(device, &jackAddr).map { $0 != 0 }
-    }
-
-    // MARK: - CoreAudio reads
-
-    private func readUInt32(_ id: AudioObjectID, _ addr: inout AudioObjectPropertyAddress) -> UInt32? {
-        guard AudioObjectHasProperty(id, &addr) else { return nil }
-        var value: UInt32 = 0
-        var size = UInt32(MemoryLayout<UInt32>.size)
-        return AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &value) == noErr ? value : nil
-    }
-
-    private func readUInt32Array(_ id: AudioObjectID, _ addr: inout AudioObjectPropertyAddress) -> [UInt32] {
-        guard AudioObjectHasProperty(id, &addr) else { return [] }
-        var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(id, &addr, 0, nil, &size) == noErr, size > 0 else { return [] }
-        var values = [UInt32](repeating: 0, count: Int(size) / MemoryLayout<UInt32>.size)
-        guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &values) == noErr else { return [] }
-        return Array(values.prefix(Int(size) / MemoryLayout<UInt32>.size))
-    }
-
-    private func readString(_ id: AudioObjectID, _ addr: inout AudioObjectPropertyAddress) -> String? {
-        guard AudioObjectHasProperty(id, &addr) else { return nil }
-        var value: Unmanaged<CFString>?
-        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
-        guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &value) == noErr,
-              let s = value else { return nil }
-        return s.takeRetainedValue() as String
-    }
-
-    /// Identity facts for every device. The list order is not used for
-    /// selection (resolveCombinedOutput is order-independent).
-    private func enumerateDevices() -> [OutputDeviceInfo] {
-        var listAddr = Listener.address(kAudioHardwarePropertyDevices)
-        var uidAddr = Listener.address(kAudioDevicePropertyDeviceUID)
-        var transportAddr = Listener.address(kAudioDevicePropertyTransportType)
-        var sourcesAddr = Listener.address(kAudioDevicePropertyDataSources, kAudioDevicePropertyScopeOutput)
-        return readUInt32Array(system, &listAddr).compactMap { id in
-            guard let uid = readString(id, &uidAddr) else { return nil }
-            return OutputDeviceInfo(objectID: id, uid: uid,
-                                    transport: readUInt32(id, &transportAddr) ?? 0,
-                                    outputDataSources: readUInt32Array(id, &sourcesAddr))
-        }
+        return ca.readUInt32(device, &jackAddr).map { $0 != 0 }
     }
 }

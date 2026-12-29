@@ -7,7 +7,7 @@ plist="/Library/LaunchAgents/$label.plist"
 binary='/Library/Application Support/AlderLakeAudio/audioservice'
 
 print 'Background Task Management records:'
-sudo /usr/bin/sfltool dumpbtm | /usr/bin/grep -Ei -C3 'alderlakeaudio|asaadkhan|msi\.jackagent|msi\.routingcoordinator' || true
+sudo /usr/bin/sfltool dumpbtm | /usr/bin/grep -Ei -C3 'alderlakeaudio|asaadkhan' || true
 print '\nLaunchAgent:'
 /bin/ls -l "$plist" 2>&1 || true
 print '\nAudioService signature:'

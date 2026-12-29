@@ -20,6 +20,6 @@ let package = Package(
                 .linkedFramework("IOKit"),
             ]
         ),
-        .testTarget(name: "AudioServiceCoreTests", dependencies: ["AudioServiceCore"], exclude: ["Fixtures"]),
+        .testTarget(name: "AudioServiceCoreTests", dependencies: ["AudioServiceCore"]),
     ]
 )

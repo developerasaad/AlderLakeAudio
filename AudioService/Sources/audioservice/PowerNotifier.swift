@@ -44,7 +44,7 @@ final class PowerNotifier {
         case kMsgCanSystemSleep:
             IOAllowPowerChange(rootPort, Int(bitPattern: msgArg))
         case kMsgSystemWillSleep:
-            // sleep immediately; the agent holds no DMA/stream to tear down.
+            // onSleep restores the mic pin before sleep is acknowledged.
             // The message argument is the notification id to acknowledge.
             onSleep?()
             IOAllowPowerChange(rootPort, Int(bitPattern: msgArg))
@@ -56,7 +56,8 @@ final class PowerNotifier {
         }
     }
 
-    /// registration, the root-domain connection and the notification port.
+    /// Release the registration, the root-domain connection and the
+    /// notification port. Idempotent.
     func stop() {
         if let notifier = notifier {
             CFRunLoopRemoveSource(CFRunLoopGetMain(),
@@ -69,7 +70,6 @@ final class PowerNotifier {
             IONotificationPortDestroy(notifier)
             self.notifier = nil
         }
-        // finds nothing registered.
         rootPort = 0
         notifierObject = 0
     }

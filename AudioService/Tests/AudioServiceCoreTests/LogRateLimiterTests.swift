@@ -19,7 +19,7 @@ final class LogRateLimiterTests: XCTestCase {
     }
 
     func testBouncingJackOverAnHour() {
-        // A line repeated every 0.3 s (the Debounce_Window) for an hour:
+        // A line repeated every 0.3 s for an hour:
         // one line per minute, gaps of at least 60 s.
         var l = LogRateLimiter()
         var written: [Double] = []
@@ -38,29 +38,12 @@ final class LogRateLimiterTests: XCTestCase {
         XCTAssertTrue(l.check("x", now: 10).emit)
     }
 
-    func testTableIsBoundedAndPrefersExpiredKeys() {
-        var l = LogRateLimiter(capacity: 8)
-        for i in 0..<8 { XCTAssertTrue(l.check("k\(i)", now: Double(i)).emit) }
-        XCTAssertEqual(l.count, 8)
-        // At t=100 every window has passed: the expired keys are dropped, no eviction.
-        XCTAssertTrue(l.check("new", now: 100).emit)
-        XCTAssertEqual(l.count, 1)
-        XCTAssertEqual(l.evictions, 0)
-        // Full of open windows: the oldest is evicted, the new line still written.
-        for i in 0..<7 { XCTAssertTrue(l.check("m\(i)", now: 101 + Double(i)).emit) }
-        XCTAssertEqual(l.count, 8)
-        XCTAssertTrue(l.check("overflow", now: 110).emit)
-        XCTAssertEqual(l.count, 8)
-        XCTAssertEqual(l.evictions, 1)
-        XCTAssertFalse(l.check("m6", now: 111).emit)   // still limited
-    }
-
-    func testManyDistinctLinesNeverGrowPastCapacity() {
-        // Lines with a sequence number are all distinct (published ... seq=N).
-        var l = LogRateLimiter(capacity: 64)
-        for i in 0..<10_000 {
-            XCTAssertTrue(l.check("published Jack_State=Unplugged seq=\(i)", now: Double(i) * 0.01).emit)
-            XCTAssertLessThanOrEqual(l.count, 64)
-        }
+    func testFullTableForgetsTheOldestKey() {
+        var l = LogRateLimiter(capacity: 2)
+        XCTAssertTrue(l.check("a", now: 0).emit)
+        XCTAssertTrue(l.check("b", now: 1).emit)
+        XCTAssertTrue(l.check("c", now: 2).emit)
+        XCTAssertFalse(l.check("b", now: 3).emit)   // still remembered
+        XCTAssertTrue(l.check("a", now: 4).emit)    // evicted, so written again
     }
 }

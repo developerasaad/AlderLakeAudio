@@ -17,15 +17,6 @@ final class LifecycleTests: XCTestCase {
         XCTAssertNil(LifecycleTiming.verbOpenOffsetMs(attempt: 7))
     }
 
-    func testWorstCaseSumsFitTheBudgets() {                            // 12.1, 12.2
-        XCTAssertEqual(LifecycleTiming.bootWorstCaseMs, 9_000)
-        XCTAssertEqual(LifecycleTiming.wakeWorstCaseMs, 2_000)
-        // 12.1: 15 s after login, leaving >= 5 s for launchd start and the
-        // coordinator. 12.2: 5 s after wake, leaving >= 2 s.
-        XCTAssertLessThanOrEqual(LifecycleTiming.bootWorstCaseMs + 5_000, 15_000)
-        XCTAssertLessThanOrEqual(LifecycleTiming.wakeWorstCaseMs + 2_000, 5_000)
-    }
-
     func testPinSensePresenceDecoding() {
         XCTAssertEqual(pinSensePresence(0x8000_0000), true)    // bit 31: present
         XCTAssertEqual(pinSensePresence(0x8000_0001), true)

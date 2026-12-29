@@ -24,13 +24,13 @@ final class GetVerbAllowlistTests: XCTestCase {
         (nid << 20) | (verb << 8) | param
     }
 
-    func testAllowlistIsExactlyTheThreeGetVerbs() {
-        XCTAssertEqual(Set(GetVerb.allCases.map { $0.rawValue }), [0xF09, 0xF07, 0xF1C])
-        let allowed = (UInt32(0)...0xFFF).filter { isAllowedVerb(cmd(0x21, $0, 0)) }
-        XCTAssertEqual(allowed, [0xF07, 0xF09, 0xF1C])
+    func testAllowlistIsExactlyTheTwoGetVerbs() {
+        XCTAssertEqual(Set(GetVerb.allCases.map { $0.rawValue }), [0xF09, 0xF07])
+        let allowed = (UInt32(0)...0xFFF).filter { verbRefusal(cmd(0x21, $0, 0)) == nil }
+        XCTAssertEqual(allowed, [0xF07, 0xF09])
     }
 
-    /// The verbs the pre-observational agent wrote, plus the 4-bit SET verbs
+    /// Known SET verbs, plus the 4-bit SET verbs
     /// in every payload high byte: all refused, and none reaches the transport.
     func testSetVerbsAreRefusedAndNeverSent() {
         let (conduit, t) = make()
@@ -51,13 +51,11 @@ final class GetVerbAllowlistTests: XCTestCase {
             setCommands.append(cmd(0x19, 0x700 | hi, 0x24))   // every 0x7xx SET verb
         }
         for c in setCommands {
-            XCTAssertFalse(isAllowedVerb(c), String(format: "0x%08X", c))
+            XCTAssertNotNil(verbRefusal(c), String(format: "0x%08X", c))
             XCTAssertNil(conduit.sendVerbRaw(c), String(format: "0x%08X", c))
         }
         XCTAssertTrue(t.calls.isEmpty, "a refused command reached the transport")
-        XCTAssertEqual(conduit.refusedCount, setCommands.count)
         XCTAssertEqual(refused, setCommands)
-        XCTAssertEqual(conduit.sentCount, 0)
     }
 
     func testEveryNonAllowlistedVerbIsRefusedOnEveryNode() {
@@ -84,12 +82,9 @@ final class GetVerbAllowlistTests: XCTestCase {
         let (conduit, t) = make()
         XCTAssertEqual(conduit.get(0x21, .pinSense), 0x8000_0000)
         XCTAssertEqual(conduit.sendVerbRaw(cmd(0x19, 0xF07, 0)), 0x8000_0000)
-        XCTAssertNotNil(conduit.get(0x12, .configurationDefault))
-        XCTAssertEqual(t.calls.map { $0.0 }, [0x21, 0x19, 0x12])
-        XCTAssertEqual(t.calls.map { $0.1 }, [0xF09, 0xF07, 0xF1C])
-        XCTAssertEqual(t.calls.map { $0.2 }, [0, 0, 0])
-        XCTAssertEqual(conduit.sentCount, 3)
-        XCTAssertEqual(conduit.refusedCount, 0)
+        XCTAssertEqual(t.calls.map { $0.0 }, [0x21, 0x19])
+        XCTAssertEqual(t.calls.map { $0.1 }, [0xF09, 0xF07])
+        XCTAssertEqual(t.calls.map { $0.2 }, [0, 0])
         XCTAssertEqual(getVerbCommand(0x21, .pinSense), 0x021F_0900)
     }
 

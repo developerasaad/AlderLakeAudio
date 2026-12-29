@@ -17,7 +17,7 @@ final class JackObserver {
     private let power = PowerNotifier()
     private lazy var classifier = makeClassifier()
 
-    /// Called once when the agent reaches a fatal, reported failure state
+    /// Called once when the service reaches a fatal, reported failure state
     /// (verb client unavailable by its deadline, identity unreadable,
     /// unsupported hardware configuration).
     var onFatal: ((String) -> Void)?
@@ -45,27 +45,12 @@ final class JackObserver {
     private var asleep = false
     private var stopped = false
 
-    init() {}
-
     private func nowMs() -> Int {
         Int((DispatchTime.now().uptimeNanoseconds - startTime.uptimeNanoseconds) / 1_000_000)
     }
 
-    // MARK: - Output
-
-    private enum Level { case info, event, error }
-
-    private func say(_ level: Level, _ message: String) {
-        switch level {
-        case .info: Log.shared.info(message)
-        case .event: Log.shared.event(message)
-        case .error: Log.shared.error(message)
-        }
-    }
-
-
     func start() {
-        say(.event, "AudioService jack observer started (GET 0xF09/0xF07/0xF1C; " +
+        Log.shared.event("AudioService jack observer started (GET 0xF09/0xF07; " +
             "writes only the mic pin control); opening " +
             "\(alcUserClientProviderClass) (\(LifecycleTiming.verbOpenOffsetsMs.count) attempts within " +
             "\(LifecycleTiming.verbOpenDeadlineMs) ms)")
@@ -76,17 +61,17 @@ final class JackObserver {
         guard !stopped else { return }
         let r = verbs.open()
         if r == .opened {
-            say(.event, "verb client opened (attempt \(n), \(nowMs()) ms after start)")
+            Log.shared.event("verb client opened (attempt \(n), \(nowMs()) ms after start)")
             activate()
             return
         }
         if r != lastOpenResult {
-            say(.info, "verb client attempt \(n): \(JackObserver.describe(r)); retrying on the bounded schedule")
+            Log.shared.info("verb client attempt \(n): \(JackObserver.describe(r)); retrying on the bounded schedule")
             lastOpenResult = r
         }
         guard let next = LifecycleTiming.verbOpenOffsetMs(attempt: n + 1) else {
             fatal("verbClientUnavailable",
-                  "\(alcUserClientProviderClass) not available within \(LifecycleTiming.verbOpenDeadlineMs) ms of agent " +
+                  "\(alcUserClientProviderClass) not available within \(LifecycleTiming.verbOpenDeadlineMs) ms of service " +
                   "start (\(JackObserver.describe(r)), \(n) attempts); reported failure state, exiting")
             return
         }
@@ -106,7 +91,7 @@ final class JackObserver {
     /// Report once, publish the failure payload (run mode), release
     /// everything, hand over.
     private func fatal(_ code: String, _ message: String) {
-        say(.error, message)
+        Log.shared.error(message)
         endChecks(reason: "fatal error")   // restore the pin before publishing
         onJackState?(.unknown)
         stop()
@@ -116,12 +101,12 @@ final class JackObserver {
     // MARK: - Activation after the verb client is open
 
     private func activate() {
-        // the exact supported hardware identity is read.
+        // No verb is sent before the exact supported hardware identity is read.
         guard let id = Identity.read(fromProvider: verbs.providerService) else {
             fatal("identityUnreadable", "could not read hardware identity; refusing to run (no verb sent)")
             return
         }
-        say(.event, "hardware identity: \(id.description)")
+        Log.shared.event("hardware identity: \(id.description)")
         guard matchesSupportedHardware(id.pci,
                                        codecVendorDevice: id.codecVendorDevice,
                                        codecSubsystem: id.codecSubsystem,
@@ -130,7 +115,7 @@ final class JackObserver {
                   "unsupported hardware configuration (not the MSI Modern 14 C12MO identity); refusing to run (no verb sent)")
             return
         }
-        say(.event, "hardware identity verified; agent active")
+        Log.shared.event("hardware identity verified; AudioService active")
         onActivated?()
 
         // Triggers (no polling). Registered before the boot trigger, so an
@@ -165,18 +150,16 @@ final class JackObserver {
         listener.stop()
         power.stop()
         verbs.close()
-        say(.event, "agent stopped; \(listener.listenerCount) CoreAudio listeners left, power notification " +
+        Log.shared.event("jack observer stopped; \(listener.listenerCount) CoreAudio listeners left, power notification " +
             "and verb client released")
     }
-
-    var listenerCount: Int { listener.listenerCount }
 
     // MARK: - Wake
 
     private func scheduleWakeTrigger() {
         guard !stopped else { return }
         wakeWork?.cancel()
-        say(.event, "wake: trigger in \(LifecycleTiming.wakeSettleMs) ms (settle)")
+        Log.shared.event("wake: trigger in \(LifecycleTiming.wakeSettleMs) ms (settle)")
         wakeWork = after(LifecycleTiming.wakeSettleMs) { [weak self] in
             guard let self = self else { return }
             self.wakeWork = nil
@@ -191,7 +174,7 @@ final class JackObserver {
         if probeRead != nil {
             Log.shared.record("\(reason): ending the mic pin check")
         } else if wakeWork != nil || eventRead != nil {
-            say(.event, "\(reason): pending jack check cancelled")
+            Log.shared.event("\(reason): pending jack check cancelled")
         }
         wakeWork?.cancel()
         wakeWork = nil
@@ -240,7 +223,7 @@ final class JackObserver {
             eventRead = after(MicPinTiming.settleMs) { [weak self] in self?.readJack() }
         }
         let jack = listener.jackIsConnected()
-        say(.info, "trigger \(t.rawValue): dataSource=\(fourCCString(listener.currentDataSource())) " +
+        Log.shared.info("trigger \(t.rawValue): dataSource=\(fourCCString(listener.currentDataSource())) " +
             "jackIsConnected=\(jack.map { $0 ? "1" : "0" } ?? "n/a") device=\(listener.deviceUID ?? "none")")
     }
 
@@ -290,7 +273,7 @@ final class JackObserver {
 
         if o.state != .unknown,
            nativePresenceDisagrees(pinSensePresent: o.state != .unplugged, dataSource: ds, jackIsConnected: jack) {
-            say(.error, "AppleHDA presence (dataSource \(fourCCString(ds))) disagrees with 0x21 pin sense; " +
+            Log.shared.error("AppleHDA presence (dataSource \(fourCCString(ds))) disagrees with 0x21 pin sense; " +
                 "Jack_State follows pin sense")
         }
     }

@@ -12,17 +12,18 @@ final class CombinedOutputTests: XCTestCase {
     private let blue = fourCC("blue")
     private let usb = fourCC("usb ")
 
-    private func dev(_ id: UInt32, _ uid: String, _ transport: UInt32, _ sources: [UInt32]) -> OutputDeviceInfo {
-        OutputDeviceInfo(objectID: id, uid: uid, transport: transport, outputDataSources: sources)
+    private func dev(_ id: UInt32, _ uid: String, _ transport: UInt32, _ sources: [UInt32]) -> DeviceInfo {
+        DeviceInfo(objectID: id, uid: uid, transport: transport, outputDataSources: sources,
+                   hasInputStreams: false, hasOutputStreams: true)
     }
 
-    // Layout 200 under Option A: one input engine (index 0), one combined
-    // output engine (index 1), plus external devices.
-    private var optionA: [OutputDeviceInfo] {
+    // One input engine (index 0), one combined output engine (index 1), plus
+    // other devices.
+    private var combinedSetup: [DeviceInfo] {
         [
             dev(60, "AppleHDAEngineInput:1F,3,0,1,0:1", bltn, []),
             dev(61, "AppleHDAEngineOutput:1F,3,0,1,1:0", bltn, [ispk, hdpn]),
-            dev(70, "TGLDmic_InternalMic_P3_UID", bltn, []),
+            dev(70, "SourcelessBuiltInDevice", bltn, []),
             dev(80, "AA-BB-CC-DD-EE-FF:output", blue, []),
             dev(90, "AppleUSBAudioEngine:Vendor:Dac:1234:1", usb, [ispk]),
         ]
@@ -35,22 +36,22 @@ final class CombinedOutputTests: XCTestCase {
     }
 
     func testFindsCombinedOutputByUID() {
-        XCTAssertEqual(resolveCombinedOutput(optionA), .found(optionA[1], .uid))
+        XCTAssertEqual(resolveCombinedOutput(combinedSetup), .found(combinedSetup[1], .uid))
     }
 
     /// The choice must not depend on device-list order or AudioObjectIDs
     /// (coreaudiod reorders/renumbers after a restart). Exhaustive over every
-    /// permutation of the Option A list.
+    /// permutation of that list.
     func testSelectionIsIndependentOfListOrder() {
-        func permutations(_ a: [OutputDeviceInfo]) -> [[OutputDeviceInfo]] {
+        func permutations(_ a: [DeviceInfo]) -> [[DeviceInfo]] {
             guard a.count > 1 else { return [a] }
-            return a.indices.flatMap { i -> [[OutputDeviceInfo]] in
+            return a.indices.flatMap { i -> [[DeviceInfo]] in
                 var rest = a
                 let head = rest.remove(at: i)
                 return permutations(rest).map { [head] + $0 }
             }
         }
-        for p in permutations(optionA) {
+        for p in permutations(combinedSetup) {
             guard case let .found(info, .uid) = resolveCombinedOutput(p) else {
                 return XCTFail("not found for order \(p.map { $0.objectID })")
             }
@@ -59,12 +60,12 @@ final class CombinedOutputTests: XCTestCase {
     }
 
     func testReappearedDeviceWithNewObjectIDIsFoundAgain() {
-        var list = optionA
+        var list = combinedSetup
         list[1] = dev(212, list[1].uid, bltn, [hdpn, ispk])
         XCTAssertEqual(resolveCombinedOutput(list), .found(list[1], .uid))
     }
 
-    /// Superseded layout 200 (b064a0c) / Layout_41: separate Speaker and
+    /// Layout_41: separate Speaker and
     /// Headphone devices, one data source each. Neither is the combined
     /// output, so nothing is selected (each has no jack-driven data source).
     func testSeparateSpeakerAndHeadphoneDevicesAreNotSelected() {
@@ -77,13 +78,13 @@ final class CombinedOutputTests: XCTestCase {
         ]))
     }
 
-    /// Hardware finding: the layout 200 combined output lists only its
+    /// Hardware finding: the combined output lists only its
     /// current data source ('ispk' unplugged, 'hdpn' plugged).
     func testCombinedOutputListingOnlyCurrentSourceIsFound() {
         for current in [ispk, hdpn] {
             let live = [
                 dev(83, "AppleHDAEngineOutput:1F,3,0,1,1:0", bltn, [current]),
-                dev(47, "TGLDmic_InternalMic_P3_UID", bltn, []),
+                dev(47, "SourcelessBuiltInDevice", bltn, []),
             ]
             XCTAssertEqual(resolveCombinedOutput(live), .found(live[0], .uid))
         }

@@ -23,7 +23,7 @@ final class CoreAudioSystem {
     private let system = AudioObjectID(kAudioObjectSystemObject)
     private let listeners = ListenerRegistry(backend: CoreAudioListenerBackend())
 
-    private static func address(_ selector: AudioObjectPropertySelector,
+    static func address(_ selector: AudioObjectPropertySelector,
                                 _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal)
         -> AudioObjectPropertyAddress {
         AudioObjectPropertyAddress(mSelector: selector, mScope: scope,
@@ -89,7 +89,7 @@ final class CoreAudioSystem {
 
     // MARK: - Helpers
 
-    private func enumerateDevices() -> [DeviceInfo] {
+    func enumerateDevices() -> [DeviceInfo] {
         var listAddr = CoreAudioSystem.address(kAudioHardwarePropertyDevices)
         var transportAddr = CoreAudioSystem.address(kAudioDevicePropertyTransportType)
         var sourcesAddr = CoreAudioSystem.address(kAudioDevicePropertyDataSources, kAudioDevicePropertyScopeOutput)
@@ -123,7 +123,7 @@ final class CoreAudioSystem {
         return AudioObjectGetPropertyDataSize(id, &addr, 0, nil, &size) == noErr ? size : 0
     }
 
-    private func readUInt32(_ id: AudioObjectID, _ addr: inout AudioObjectPropertyAddress) -> UInt32? {
+    func readUInt32(_ id: AudioObjectID, _ addr: inout AudioObjectPropertyAddress) -> UInt32? {
         guard AudioObjectHasProperty(id, &addr) else { return nil }
         var value: UInt32 = 0
         var size = UInt32(MemoryLayout<UInt32>.size)

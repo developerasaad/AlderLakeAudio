@@ -74,7 +74,7 @@ final class ListenerRegistryTests: XCTestCase {
         XCTAssertEqual(fake.adds, 2 + 50 + 25 + 1)
     }
 
-    func testCoordinatorPatternWithServiceRestarts() {
+    func testInputRoutingPatternWithServiceRestarts() {
         let fake = FakeCoreAudio()
         let reg = ListenerRegistry(backend: fake)
         let watched = defaults + [devices, restarted]

@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Asaad Khan.
 // All rights reserved.
 
-import Foundation
 /// Encode a four-character code ("ispk") the way CoreAudio does (big-endian).
 public func fourCC(_ s: String) -> UInt32 {
     precondition(s.utf8.count == 4, "four-character code must be 4 bytes")
@@ -19,33 +18,12 @@ public enum CombinedOutputIdentity {
     public static let dataSourceHeadphones: UInt32 = fourCC("hdpn")
 }
 
-/// What the agent reads about one CoreAudio device to identify it.
-public struct OutputDeviceInfo: Equatable {
-    public let objectID: UInt32
-    public let uid: String
-    public let transport: UInt32
-    public let outputDataSources: [UInt32]
-
-    public init(objectID: UInt32, uid: String, transport: UInt32, outputDataSources: [UInt32]) {
-        self.objectID = objectID
-        self.uid = uid
-        self.transport = transport
-        self.outputDataSources = outputDataSources
-    }
-
-    /// True iff the device offers the speaker or the headphone data source.
-    ///
-    /// Hardware finding (Stage B, layout 200, macOS 15.8.3): AppleHDA's
-    /// combined output lists only the CURRENT data source in
-    /// kAudioDevicePropertyDataSources ('ispk' with nothing plugged, 'hdpn'
-    /// with a plug), never both at once. Requiring both made the device
-    /// unidentifiable. The split layouts (Layout_41, b064a0c) publish two
-    /// AppleHDA outputs with one source each, so they resolve as ambiguous and
-    /// are still never selected.
-    var hasSpeakerOrHeadphoneSource: Bool {
-        outputDataSources.contains(CombinedOutputIdentity.dataSourceInternalSpeaker)
-            || outputDataSources.contains(CombinedOutputIdentity.dataSourceHeadphones)
-    }
+/// True iff the device offers the speaker or the headphone data source.
+/// AppleHDA's combined output lists only the current one ('ispk' with nothing
+/// plugged, 'hdpn' with a plug), so requiring both would never match it.
+private func hasSpeakerOrHeadphoneSource(_ device: DeviceInfo) -> Bool {
+    device.outputDataSources.contains(CombinedOutputIdentity.dataSourceInternalSpeaker)
+        || device.outputDataSources.contains(CombinedOutputIdentity.dataSourceHeadphones)
 }
 
 /// Which identity rule selected the device.
@@ -55,15 +33,15 @@ public enum CombinedOutputMatch: String, Equatable {
 }
 
 public enum CombinedOutputResolution: Equatable {
-    case found(OutputDeviceInfo, CombinedOutputMatch)
+    case found(DeviceInfo, CombinedOutputMatch)
     case notFound
     /// More than one device matched the deciding tier; UIDs sorted.
     case ambiguous([String])
 }
 
 /// Select the AppleHDA combined output from a device list by identity.
-public func resolveCombinedOutput(_ devices: [OutputDeviceInfo]) -> CombinedOutputResolution {
-    let combined = devices.filter { $0.hasSpeakerOrHeadphoneSource }
+public func resolveCombinedOutput(_ devices: [DeviceInfo]) -> CombinedOutputResolution {
+    let combined = devices.filter(hasSpeakerOrHeadphoneSource)
 
     let byUID = combined.filter { $0.uid.hasPrefix(CombinedOutputIdentity.uidPrefix) }
     if byUID.count == 1 { return .found(byUID[0], .uid) }

@@ -14,15 +14,11 @@ public struct LogRateLimiter {
 
     public let capacity: Int
     private var entries: [String: (last: Double, suppressed: Int)] = [:]
-    public private(set) var evictions = 0
 
     public init(capacity: Int = 256) {
         precondition(capacity > 0, "capacity must be positive")
         self.capacity = capacity
     }
-
-    /// Keys currently remembered (never more than `capacity`).
-    public var count: Int { entries.count }
 
     public mutating func check(_ key: String, now: Double) -> Decision {
         if var e = entries[key] {
@@ -39,7 +35,6 @@ public struct LogRateLimiter {
             entries = entries.filter { now >= $0.value.last && now - $0.value.last < LogRateLimiter.intervalSeconds }
             if entries.count >= capacity, let oldest = entries.min(by: { $0.value.last < $1.value.last })?.key {
                 entries.removeValue(forKey: oldest)
-                evictions += 1
             }
         }
         entries[key] = (now, 0)

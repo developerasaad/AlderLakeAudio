@@ -7,7 +7,6 @@ import Foundation
 public enum GetVerb: UInt32, CaseIterable {
     case pinSense = 0xF09
     case pinWidgetControl = 0xF07
-    case configurationDefault = 0xF1C
 }
 
 /// A command split into the three scalars ALCUserClient::executeVerb takes.
@@ -46,9 +45,7 @@ public func verbRefusal(_ command: UInt32) -> VerbRefusal? {
     return nil
 }
 
-public func isAllowedVerb(_ command: UInt32) -> Bool { verbRefusal(command) == nil }
-
-/// The single path from the agent to the codec. `transport` performs the real
+/// The single path from AudioService to the codec. `transport` performs the real
 /// call with already-checked (nid, verb, param) and returns the 32-bit
 /// response or nil on failure; it is never invoked for a refused command.
 public final class ReadOnlyVerbConduit {
@@ -57,8 +54,6 @@ public final class ReadOnlyVerbConduit {
     private let transport: Transport
     /// Called once per refused command (the executable logs it, rate-limited).
     public var onRefused: ((UInt32, VerbRefusal) -> Void)?
-    public private(set) var refusedCount = 0
-    public private(set) var sentCount = 0
 
     public init(transport: @escaping Transport) {
         self.transport = transport
@@ -68,12 +63,10 @@ public final class ReadOnlyVerbConduit {
     /// (the transport is not called), a failed call, or AppleALC's error value.
     public func sendVerbRaw(_ command: UInt32) -> UInt32? {
         if let why = verbRefusal(command) {
-            refusedCount += 1
             onRefused?(command, why)
             return nil
         }
         let d = DecodedVerb(command)
-        sentCount += 1
         guard let r = transport(d.nid, d.verb, d.param), r != ALC_PROVIDER_ERROR_RESPONSE else { return nil }
         return r
     }

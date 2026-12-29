@@ -2,7 +2,6 @@
 // All rights reserved.
 
 import Foundation
-import AudioServiceCore
 private func installSignalHandlers(_ onSignal: @escaping () -> Void) -> [DispatchSourceSignal] {
     [SIGTERM, SIGINT].map { signalNumber in
         signal(signalNumber, SIG_IGN)
@@ -36,12 +35,12 @@ private func usage() -> String {
     """
 }
 
-switch parseServiceArguments(Array(CommandLine.arguments.dropFirst())) {
-case let .failure(error):
-    FileHandle.standardError.write(Data("\(error.message)\n\n\(usage())\n".utf8))
+switch Array(CommandLine.arguments.dropFirst()) {
+case [], ["start"]: runService()
+case ["status"]: RoutingController.printStatus()
+case ["version"]: print(audioServiceVersion)
+case ["help"], ["--help"], ["-h"]: print(usage())
+default:
+    FileHandle.standardError.write(Data("unknown AudioService command or argument\n\n\(usage())\n".utf8))
     exit(2)
-case .success(.status): RoutingController.printStatus()
-case .success(.version): print(audioServiceVersion)
-case .success(.help): print(usage())
-case .success(.start): runService()
 }

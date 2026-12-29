@@ -3,7 +3,6 @@
 
 import XCTest
 @testable import AudioServiceCore
-@testable import AudioServiceCore
 
 private let ispk = fourCC("ispk"), hdpn = fourCC("hdpn"), bltn = fourCC("bltn")
 private let OUT = "AppleHDAEngineOutput:1F,3,0,1,1:0"
@@ -39,12 +38,8 @@ final class ResolverTests: XCTestCase {
         let r = resolveLocalDevices(layout88)
         XCTAssertEqual(r.output, .found(OUT))
         XCTAssertEqual(r.headsetMic, .found(MIC))
-        XCTAssertTrue(r.devices.combinedOutput)
         XCTAssertEqual(r.internalMic, .found(DMIC))
-        XCTAssertEqual(r.devices.dmic, DMIC)
-        XCTAssertEqual(r.devices.locality(BT), .external)
-        XCTAssertEqual(r.devices.locality(USBIN), .external)
-        XCTAssertEqual(r.devices.locality(DMIC), .local)
+        XCTAssertEqual(r.roles, InputRoles(headsetMic: MIC, internalMic: DMIC, otherBuiltIn: [OUT]))
     }
 
     func testLivePluggedListingResolvesTheSameRoles() {
@@ -58,7 +53,7 @@ final class ResolverTests: XCTestCase {
         XCTAssertEqual(resolveLocalDevices(layout88), resolveLocalDevices(layout88.reversed()))
     }
 
-    /// The input roles never depend on the output role (input-only coordinator).
+    /// The input roles never depend on the output role.
     func testInputRolesDoNotDependOnTheOutput() {
         let inputsOnly = layout88.filter { $0.uid != OUT }
         let noSources = layout88.map { $0.uid == OUT ? dev(41, OUT, output: true) : $0 }
@@ -66,12 +61,12 @@ final class ResolverTests: XCTestCase {
         for list in [layout88, layout88Plugged, inputsOnly, noSources, twoOutputs] {
             let r = resolveLocalDevices(list)
             XCTAssertEqual(r.headsetMic, .found(MIC))
-            XCTAssertEqual(r.devices.headsetMic, MIC)
-            XCTAssertEqual(r.devices.dmic, DMIC)
+            XCTAssertEqual(r.roles.headsetMic, MIC)
+            XCTAssertEqual(r.roles.internalMic, DMIC)
             for j in [JackState.unplugged, .headphones, .headset] {
-                let x = RouteInputs(jack: j, defaultOutput: nil, defaultInput: USBIN, defaultSysout: nil,
-                                    available: Set(list.map { $0.uid }).subtracting([USBIN]), local: r.devices)
-                XCTAssertEqual(coordinatorAction(x).setInput, j == .headset ? MIC : DMIC)
+                let x = RouteInputs(jack: j, defaultInput: USBIN,
+                                    available: Set(list.map { $0.uid }).subtracting([USBIN]), roles: r.roles)
+                XCTAssertEqual(inputToSet(x), j == .headset ? MIC : DMIC)
             }
         }
         XCTAssertEqual(resolveLocalDevices(inputsOnly).output, .notFound)
@@ -105,13 +100,11 @@ final class ResolverTests: XCTestCase {
         XCTAssertEqual(r.output, .ambiguous(["AppleHDAEngineOutput:1F,3,0,1,2:0",
                                              "AppleHDAEngineOutput:1F,3,0,1,3:1"]))
         XCTAssertEqual(r.headsetMic, .notFound)
-        XCTAssertEqual(r.devices.speaker, LocalIdentity.unresolvedOutput)
-        for d in l41 { XCTAssertEqual(r.devices.locality(d.uid), .local, d.uid) }
+        for d in l41 { XCTAssertTrue(r.roles.builtIn.contains(d.uid), d.uid) }
         // Placeholders are never published, so they are never selected.
-        let x = RouteInputs(jack: .headset, defaultOutput: nil, defaultInput: nil, defaultSysout: nil,
-                            available: Set(l41.map { $0.uid }), local: r.devices)
-        XCTAssertTrue(reduceRoute(x).isNoop)
-        XCTAssertTrue(coordinatorAction(x).isNoop)
+        let x = RouteInputs(jack: .headset, defaultInput: nil,
+                            available: Set(l41.map { $0.uid }), roles: r.roles)
+        XCTAssertNil(inputToSet(x))
     }
 
     func testAmbiguousAndMixedInputSourcesAreNotSelected() {
@@ -126,7 +119,7 @@ final class ResolverTests: XCTestCase {
         let unresolved = resolveLocalDevices([mixed])
         XCTAssertEqual(unresolved.headsetMic, .notFound)
         XCTAssertEqual(unresolved.internalMic, .notFound)
-        XCTAssertEqual(unresolved.devices.locality(mixed.uid), .local)
+        XCTAssertTrue(unresolved.roles.builtIn.contains(mixed.uid))
     }
 
     func testExternalInputWithMatchingSourceIsNotLocal() {
@@ -135,88 +128,92 @@ final class ResolverTests: XCTestCase {
                                   hasInputStreams: true, hasOutputStreams: false)
         let resolved = resolveLocalDevices([external])
         XCTAssertEqual(resolved.internalMic, .notFound)
-        XCTAssertEqual(resolved.devices.locality(external.uid), .external)
+        XCTAssertFalse(resolved.roles.builtIn.contains(external.uid))
     }
 
     func testNothingPublishedYet() {
         let r = resolveLocalDevices([])
         XCTAssertEqual(r.output, .notFound)
         XCTAssertEqual(r.headsetMic, .notFound)
-        XCTAssertNotEqual(r.devices.headsetMic, r.devices.dmic)
+        XCTAssertNotEqual(r.roles.headsetMic, r.roles.internalMic)
     }
 }
 
-final class CombinedModeRoutingTests: XCTestCase {
-    private let local = resolveLocalDevices(layout88).devices
+final class InputRuleTests: XCTestCase {
+    private let roles = resolveLocalDevices(layout88).roles
     private let all = Set(layout88.map { $0.uid })
 
-    private func x(_ jack: JackState, out: UID?, inp: UID?, sysout: UID? = nil,
-                   available: Set<UID>? = nil, changed: Bool = true) -> RouteInputs {
-        RouteInputs(jack: jack, defaultOutput: out, defaultInput: inp, defaultSysout: sysout ?? out,
-                    available: available ?? all, local: local, jackChanged: changed)
+    private func inputs(_ jack: JackState, _ input: UID?, available: Set<UID>? = nil,
+                        changed: Bool = true) -> RouteInputs {
+        RouteInputs(jack: jack, defaultInput: input, available: available ?? all, roles: roles,
+                    jackChanged: changed)
     }
 
-    func testHeadsetInsertMovesInputOnlyOutputIsNative() {   // 10.3
-        XCTAssertEqual(reduceRoute(x(.headset, out: OUT, inp: DMIC)), RouteAction(setInput: MIC))
-        XCTAssertEqual(coordinatorAction(x(.headset, out: OUT, inp: DMIC)), CoordinatorAction(setInput: MIC))
+    func testHeadsetSelectsTheHeadsetMic() {                                 // 4.1
+        XCTAssertEqual(inputToSet(inputs(.headset, DMIC)), MIC)
+        XCTAssertNil(inputToSet(inputs(.headset, MIC)))
     }
 
-    func testHeadphonesAfterHeadsetBackToDmic() {             // 10.2
-        XCTAssertEqual(reduceRoute(x(.headphones, out: OUT, inp: MIC)), RouteAction(setInput: DMIC))
+    func testHeadphonesAndUnpluggedSelectTheInternalMic() {                  // 4.2
+        for jack in [JackState.headphones, .unplugged] {
+            XCTAssertEqual(inputToSet(inputs(jack, MIC)), DMIC)
+            XCTAssertNil(inputToSet(inputs(jack, DMIC)))
+        }
     }
 
-    func testUnplugBackToDmic() {                              // 10.4
-        XCTAssertEqual(reduceRoute(x(.unplugged, out: OUT, inp: MIC)), RouteAction(setInput: DMIC))
+    func testExternalInputIsKept() {                                         // 4.3
+        for jack in JackState.allCases {
+            for changed in [true, false] {
+                XCTAssertNil(inputToSet(inputs(jack, USBIN, changed: changed)), "\(jack) \(changed)")
+            }
+        }
     }
 
-    func testExternalDefaultsKept() {                          // 10.5, 10.6
-        XCTAssertTrue(reduceRoute(x(.headset, out: BT, inp: USBIN)).isNoop)
+    func testBuiltInChoiceIsKeptWhileTheJackIsUnchangedOrUnknown() {         // 4.4, 4.7
+        XCTAssertNil(inputToSet(inputs(.headset, DMIC, changed: false)))
+        XCTAssertNil(inputToSet(inputs(.unplugged, MIC, changed: false)))
+        XCTAssertNil(inputToSet(inputs(.unknown, MIC)))
+        XCTAssertNil(inputToSet(inputs(.unknown, DMIC)))
     }
 
-    func testVanishedExternalOutputFallsBack() {               // 10.7, 10.9
-        let a = reduceRoute(x(.headphones, out: BT, inp: DMIC, sysout: OUT,
-                              available: all.subtracting([BT]), changed: false))
-        XCTAssertEqual(a, RouteAction(setOutput: OUT))
-        let b = reduceRoute(x(.headphones, out: BT, inp: DMIC, sysout: MIC,
-                              available: all.subtracting([BT]), changed: false))
-        XCTAssertEqual(b, RouteAction(setOutput: OUT, setSysout: OUT))
-        // Input-only coordinator: macOS handles the output fallback natively.
-        XCTAssertTrue(coordinatorAction(x(.headphones, out: BT, inp: DMIC, sysout: MIC,
-                                          available: all.subtracting([BT]), changed: false)).isNoop)
+    func testMissingDefaultIsReplaced() {
+        for current in [nil, USBIN] as [UID?] {
+            for jack in JackState.allCases {
+                let x = inputs(jack, current, available: all.subtracting([USBIN]), changed: false)
+                XCTAssertEqual(inputToSet(x), jack == .headset ? MIC : DMIC, "\(jack)")
+            }
+        }
     }
 
-    func testCoordinatorNeverCarriesAnOutput() {
-        // Distinct mode, where the reducer moves the output on every jack
-        // change: the coordinator still issues the input only.
-        let hp = "AppleHDAEngineOutput:1F,3,0,1,2:1"
-        let d = try! LocalDevices(speaker: OUT, headphone: hp, headsetMic: MIC, dmic: DMIC)
-        let y = RouteInputs(jack: .headset, defaultOutput: OUT, defaultInput: DMIC, defaultSysout: OUT,
-                            available: all.union([hp]), local: d)
-        XCTAssertEqual(reduceRoute(y), RouteAction(setOutput: hp, setInput: MIC, setSysout: hp))
-        XCTAssertEqual(coordinatorAction(y), CoordinatorAction(setInput: MIC))
+    func testUnpublishedTargetIsNotSet() {
+        let x = inputs(.headset, DMIC, available: all.subtracting([MIC]))
+        XCTAssertNil(inputToSet(x))
+        XCTAssertEqual(unavailableInputTarget(x), MIC)
     }
 
-    func testManualLocalChoiceKeptUntilNextTransition() {     // 10.8
-        XCTAssertTrue(reduceRoute(x(.unplugged, out: OUT, inp: MIC, changed: false)).isNoop)
-    }
-
-    func testRepeatedStateIsNoop() {                           // 10.15
-        XCTAssertTrue(reduceRoute(x(.headset, out: OUT, inp: MIC)).isNoop)
-    }
-
-    func testUnknownMovesNothing() {                           // 6.3, 12.6
-        XCTAssertTrue(reduceRoute(x(.unknown, out: OUT, inp: MIC)).isNoop)
-    }
-
-    func testDmicMissingNeverSelected() {                      // 12.7
-        let y = x(.unplugged, out: OUT, inp: nil, available: all.subtracting([DMIC]))
-        XCTAssertTrue(reduceRoute(y).isNoop)
-        XCTAssertEqual(unavailableTargets(y).input, DMIC)
+    /// Every jack state, current default and set of published inputs.
+    func testSelectsOnlyPublishedDevicesAndTheHeadsetMicOnlyForAHeadset() {
+        let universe = [MIC, DMIC, USBIN]
+        for jack in JackState.allCases {
+            for current in [nil] + universe.map(Optional.some) {
+                for mask in 0..<8 {
+                    let available = Set(universe.enumerated().filter { mask & (1 << $0.offset) != 0 }.map { $0.element })
+                    for changed in [true, false] {
+                        guard let chosen = inputToSet(inputs(jack, current, available: available,
+                                                             changed: changed)) else { continue }
+                        XCTAssertTrue(available.contains(chosen))
+                        XCTAssertNotEqual(chosen, current)
+                        XCTAssertNotEqual(chosen, USBIN)
+                        if chosen == MIC { XCTAssertEqual(jack, .headset) }
+                    }
+                }
+            }
+        }
     }
 }
 
 final class RetryTests: XCTestCase {
-    private let local = resolveLocalDevices(layout88).devices
+    private let roles = resolveLocalDevices(layout88).roles
     private let all = Set(layout88.map { $0.uid })
 
     func testScheduleIsFiveAttemptsWithinThreeSeconds() {
@@ -230,113 +227,97 @@ final class RetryTests: XCTestCase {
     }
 
     private func headsetWithoutMic(changed: Bool = true) -> RouteInputs {
-        RouteInputs(jack: .headset, defaultOutput: OUT, defaultInput: DMIC, defaultSysout: OUT,
-                    available: all.subtracting([MIC]), local: local, jackChanged: changed)
+        RouteInputs(jack: .headset, defaultInput: DMIC, available: all.subtracting([MIC]),
+                    roles: roles, jackChanged: changed)
     }
 
     func testPendingOnlyFromTransition() {
         let s = beginPending(prev: nil, headsetWithoutMic(), kind: .jack, nowMs: 0).session
-        XCTAssertEqual(s.pendingIn, Pending(target: MIC, deadlineMs: 3000))
+        XCTAssertEqual(s.pending, Pending(target: MIC, deadlineMs: 3000))
         // A non-transition evaluation without a session plan has nothing pending.
-        XCTAssertEqual(unavailableTargets(headsetWithoutMic(changed: false)).input, nil)
+        XCTAssertNil(unavailableInputTarget(headsetWithoutMic(changed: false)))
     }
 
     func testRetryIssuesTargetOnceAvailable() {
         let s = beginPending(prev: nil, headsetWithoutMic(), kind: .jack, nowMs: 0).session
         // Still missing: stays pending, nothing issued.
         let s1 = observePending(s, headsetWithoutMic(changed: false), nowMs: 500)
-        XCTAssertTrue(s1.action.isNoop)
-        XCTAssertEqual(s1.session.pendingIn, s.pendingIn)
+        XCTAssertNil(s1.setInput)
+        XCTAssertEqual(s1.session.pending, s.pending)
         // Appears: issued once and dropped.
         var appeared = headsetWithoutMic(changed: false)
         appeared.available.insert(MIC)
         let s2 = observePending(s1.session, appeared, nowMs: 1000)
-        XCTAssertEqual(s2.action, CoordinatorAction(setInput: MIC))
-        XCTAssertEqual(s2.notes, [PendingNote(target: MIC, reason: .applied, issued: MIC)])
-        XCTAssertNil(s2.session.pendingIn)
-        XCTAssertTrue(observePending(s2.session, appeared, nowMs: 1500).action.isNoop)
+        XCTAssertEqual(s2.setInput, MIC)
+        XCTAssertEqual(s2.note, PendingNote(target: MIC, reason: .applied, issued: MIC))
+        XCTAssertNil(s2.session.pending)
+        XCTAssertNil(observePending(s2.session, appeared, nowMs: 1500).setInput)
     }
 
-    func testRetryYieldsToManualChange() {                    // 10.8
+    func testRetryYieldsToManualChange() {
         let s = beginPending(prev: nil, headsetWithoutMic(), kind: .jack, nowMs: 0).session
         var manual = headsetWithoutMic(changed: false)
         manual.defaultInput = USBIN
         manual.available.insert(MIC)
         let step = observePending(s, manual, nowMs: 800)
-        XCTAssertTrue(step.action.isNoop)
-        XCTAssertEqual(step.notes.map { $0.reason }, [.manual])
-        XCTAssertTrue(step.session.inp.manual)
+        XCTAssertNil(step.setInput)
+        XCTAssertEqual(step.note?.reason, .manual)
+        XCTAssertTrue(step.session.watch.manual)
     }
 
-    func testMissingOutputIsNeitherPendingNorIssued() {
-        // BT output vanished while the combined output was not published yet:
-        // output is native, so nothing is pending, retried, issued or failed.
-        let start = RouteInputs(jack: .headphones, defaultOutput: BT, defaultInput: DMIC, defaultSysout: MIC,
-                                available: [DMIC, MIC], local: local, jackChanged: false)
-        let b = beginPending(prev: nil, start, kind: .jack, nowMs: 0)
-        XCTAssertTrue(b.action.isNoop)
-        XCTAssertFalse(b.session.hasPending)
-        XCTAssertNil(b.session.nextDeadlineMs)
-        var later = start
-        later.available.insert(OUT)
-        let o = observePending(b.session, later, nowMs: 1000)
-        XCTAssertTrue(o.action.isNoop)
-        XCTAssertTrue(o.notes.isEmpty)
-    }
 }
 
-/// window is still applied within the start (15 s) or wake (5 s) bound.
+/// A target that appears late is still applied within the start (15 s) or jack (3 s) bound.
 final class PendingTargetTests: XCTestCase {
-    private let local = resolveLocalDevices(layout88).devices
+    private let roles = resolveLocalDevices(layout88).roles
     private let all = Set(layout88.map { $0.uid })
 
-    private func x(_ jack: JackState, out: UID?, inp: UID?, available: Set<UID>,
-                   local l: LocalDevices? = nil) -> RouteInputs {
-        RouteInputs(jack: jack, defaultOutput: out, defaultInput: inp, defaultSysout: out,
-                    available: available, local: l ?? local, jackChanged: false)
+    private func x(_ jack: JackState, inp: UID?, available: Set<UID>,
+                   roles r: InputRoles? = nil) -> RouteInputs {
+        RouteInputs(jack: jack, defaultInput: inp, available: available, roles: r ?? roles,
+                    jackChanged: false)
     }
 
     func testBoundsMatchRequirements() {
-        XCTAssertEqual(PendingBounds.ms(.start), 15_000)       // 12.1
-        XCTAssertEqual(PendingBounds.ms(.wake), 5_000)         // 12.2
-        XCTAssertEqual(PendingBounds.ms(.jack), 3_000)         // 10.14
+        XCTAssertEqual(PendingBounds.ms(.start), 15_000)
+        XCTAssertEqual(PendingBounds.ms(.jack), 3_000)
     }
 
-    func testLateDmicReplacesHeadsetMicPickedByMacOSAtLogin() {   // 12.1
+    func testLateDmicReplacesHeadsetMicPickedByMacOSAtLogin() {
         let early = all.subtracting([DMIC])
-        let s = beginPending(prev: nil, x(.unplugged, out: OUT, inp: MIC, available: early),
+        let s = beginPending(prev: nil, x(.unplugged, inp: MIC, available: early),
                              kind: .start, nowMs: 0)
-        XCTAssertTrue(s.action.isNoop)
-        XCTAssertEqual(s.session.pendingIn, Pending(target: DMIC, deadlineMs: 15_000))
+        XCTAssertNil(s.setInput)
+        XCTAssertEqual(s.session.pending, Pending(target: DMIC, deadlineMs: 15_000))
         // 6 s later: past the 3 s retry window, inside the login bound.
-        let step = observePending(s.session, x(.unplugged, out: OUT, inp: MIC, available: all), nowMs: 6_000)
-        XCTAssertEqual(step.action, CoordinatorAction(setInput: DMIC))
-        XCTAssertEqual(step.session.inp.own, DMIC)
+        let step = observePending(s.session, x(.unplugged, inp: MIC, available: all), nowMs: 6_000)
+        XCTAssertEqual(step.setInput, DMIC)
+        XCTAssertEqual(step.session.watch.own, DMIC)
     }
 
     func testJackTransitionInsideLoginWindowKeepsWindow() {
         let early = all.subtracting([DMIC])
-        let s0 = beginPending(prev: nil, x(.unknown, out: OUT, inp: MIC, available: early),
+        let s0 = beginPending(prev: nil, x(.unknown, inp: MIC, available: early),
                               kind: .start, nowMs: 0).session
-        let s1 = beginPending(prev: s0, x(.unplugged, out: OUT, inp: MIC, available: early),
+        let s1 = beginPending(prev: s0, x(.unplugged, inp: MIC, available: early),
                               kind: .jack, nowMs: 2_000).session
-        XCTAssertEqual(s1.pendingIn?.deadlineMs, 15_000)
-        XCTAssertEqual(observePending(s1, x(.unplugged, out: OUT, inp: MIC, available: all), nowMs: 9_000).action,
-                       CoordinatorAction(setInput: DMIC))
+        XCTAssertEqual(s1.pending?.deadlineMs, 15_000)
+        XCTAssertEqual(observePending(s1, x(.unplugged, inp: MIC, available: all), nowMs: 9_000).setInput,
+                       DMIC)
     }
 
-    func testNotAppliedAfterWakeDeadline() {                    // 12.2, 12.3
+    func testNotAppliedAfterTheDeadline() {
         let early = all.subtracting([DMIC])
-        let s = beginPending(prev: nil, x(.unplugged, out: OUT, inp: MIC, available: early),
-                             kind: .wake, nowMs: 100).session
-        XCTAssertEqual(s.nextDeadlineMs, 5_100)
-        let late = observePending(s, x(.unplugged, out: OUT, inp: MIC, available: all), nowMs: 5_100)
-        XCTAssertTrue(late.action.isNoop)
-        XCTAssertEqual(late.notes.map { $0.reason }, [.expired])
-        let e = expirePending(s, nowMs: 5_100)
-        XCTAssertEqual(e.notes.map { $0.reason }, [.expired])
-        XCTAssertNil(e.session.nextDeadlineMs)
-        XCTAssertTrue(expirePending(s, nowMs: 5_099).notes.isEmpty)
+        let s = beginPending(prev: nil, x(.unplugged, inp: MIC, available: early),
+                             kind: .jack, nowMs: 100).session
+        XCTAssertEqual(s.pending?.deadlineMs, 3_100)
+        let late = observePending(s, x(.unplugged, inp: MIC, available: all), nowMs: 3_100)
+        XCTAssertNil(late.setInput)
+        XCTAssertEqual(late.note?.reason, .expired)
+        let e = expirePending(s, nowMs: 3_100)
+        XCTAssertEqual(e.note?.reason, .expired)
+        XCTAssertNil(e.session.pending)
+        XCTAssertNil(expirePending(s, nowMs: 3_099).note)
     }
 
     func testInputRoutedWhileOutputUnresolved() {
@@ -344,52 +325,53 @@ final class PendingTargetTests: XCTestCase {
         // is unresolved, the headset mic is still routed, nothing is pending.
         let early = resolveLocalDevices(layout88.filter { $0.uid == MIC || $0.uid == DMIC })
         XCTAssertEqual(early.output, .notFound)
-        let b = beginPending(prev: nil, x(.headset, out: nil, inp: DMIC, available: [MIC, DMIC],
-                                          local: early.devices), kind: .start, nowMs: 0)
-        XCTAssertEqual(b.action, CoordinatorAction(setInput: MIC))
-        XCTAssertFalse(b.session.hasPending)
+        let b = beginPending(prev: nil, x(.headset, inp: DMIC, available: [MIC, DMIC],
+                                          roles: early.roles), kind: .start, nowMs: 0)
+        XCTAssertEqual(b.setInput, MIC)
+        XCTAssertNil(b.session.pending)
     }
 }
 
-/// notifications; they must not count as a Manual_Selection.
+/// The service's own changes come back as notifications; they must not count
+/// as a manual selection.
 final class EchoSuppressionTests: XCTestCase {
-    private let local = resolveLocalDevices(layout88).devices
+    private let roles = resolveLocalDevices(layout88).roles
     private let all = Set(layout88.map { $0.uid })
 
-    private func x(_ jack: JackState, out: UID?, inp: UID?, available: Set<UID>? = nil) -> RouteInputs {
-        RouteInputs(jack: jack, defaultOutput: out, defaultInput: inp, defaultSysout: out,
-                    available: available ?? all, local: local, jackChanged: false)
+    private func x(_ jack: JackState, inp: UID?, available: Set<UID>? = nil) -> RouteInputs {
+        RouteInputs(jack: jack, defaultInput: inp, available: available ?? all, roles: roles,
+                    jackChanged: false)
     }
 
     func testOwnChangeIsRecordedAndItsEchoIsNotManual() {
-        let b = beginPending(prev: nil, x(.headset, out: OUT, inp: DMIC), kind: .jack, nowMs: 0)
-        XCTAssertEqual(b.action, CoordinatorAction(setInput: MIC))
-        XCTAssertEqual(b.session.inp, Watch(seen: DMIC, own: MIC, manual: false))
-        let echo = observePending(b.session, x(.headset, out: OUT, inp: MIC), nowMs: 20)
-        XCTAssertEqual(echo.session.inp, Watch(seen: MIC, own: nil, manual: false))
-        XCTAssertTrue(echo.action.isNoop)
+        let b = beginPending(prev: nil, x(.headset, inp: DMIC), kind: .jack, nowMs: 0)
+        XCTAssertEqual(b.setInput, MIC)
+        XCTAssertEqual(b.session.watch, Watch(seen: DMIC, own: MIC, manual: false))
+        let echo = observePending(b.session, x(.headset, inp: MIC), nowMs: 20)
+        XCTAssertEqual(echo.session.watch, Watch(seen: MIC, own: nil, manual: false))
+        XCTAssertNil(echo.setInput)
     }
 
     func testChangeAfterEchoIsManual() {
-        let b = beginPending(prev: nil, x(.headset, out: OUT, inp: DMIC), kind: .jack, nowMs: 0)
-        let echo = observePending(b.session, x(.headset, out: OUT, inp: MIC), nowMs: 20)
-        let user = observePending(echo.session, x(.headset, out: OUT, inp: USBIN), nowMs: 900)
-        XCTAssertTrue(user.session.inp.manual)
-        XCTAssertNil(user.session.inp.own)
+        let b = beginPending(prev: nil, x(.headset, inp: DMIC), kind: .jack, nowMs: 0)
+        let echo = observePending(b.session, x(.headset, inp: MIC), nowMs: 20)
+        let user = observePending(echo.session, x(.headset, inp: USBIN), nowMs: 900)
+        XCTAssertTrue(user.session.watch.manual)
+        XCTAssertNil(user.session.watch.own)
     }
 
     func testOwnRepairEchoIsNotManual() {
-        // A missing default input repaired by rule 1 on a CoreAudio
+        // A missing default input repaired on a CoreAudio
         // notification (the USB mic was unplugged).
-        let s = beginPending(prev: nil, x(.unplugged, out: OUT, inp: USBIN), kind: .start, nowMs: 0).session
-        let gone = observePending(s, x(.unplugged, out: OUT, inp: USBIN, available: all.subtracting([USBIN])),
+        let s = beginPending(prev: nil, x(.unplugged, inp: USBIN), kind: .start, nowMs: 0).session
+        let gone = observePending(s, x(.unplugged, inp: USBIN, available: all.subtracting([USBIN])),
                                   nowMs: 100)
-        XCTAssertEqual(gone.action, CoordinatorAction(setInput: DMIC))
-        XCTAssertEqual(gone.session.inp.own, DMIC)
-        let echo = observePending(gone.session, x(.unplugged, out: OUT, inp: DMIC,
+        XCTAssertEqual(gone.setInput, DMIC)
+        XCTAssertEqual(gone.session.watch.own, DMIC)
+        let echo = observePending(gone.session, x(.unplugged, inp: DMIC,
                                                   available: all.subtracting([USBIN])), nowMs: 120)
-        XCTAssertFalse(echo.session.inp.manual)
-        XCTAssertTrue(echo.action.isNoop)
+        XCTAssertFalse(echo.session.watch.manual)
+        XCTAssertNil(echo.setInput)
     }
 
     func testClassifyChangeRules() {
@@ -423,10 +405,10 @@ final class JackStateInputTests: XCTestCase {
     /// or external input selected before sleep.
     /// **Validates: Requirements 3.5, 4.3, 4.4, 4.5, 4.6**
     func testAfterWakeTheInputMovesOnlyWhenTheJackStateChanged() {
-        let local = resolveLocalDevices(layout88).devices
+        let roles = resolveLocalDevices(layout88).roles
         func inputs(_ jack: JackState, _ input: UID) -> RouteInputs {
-            RouteInputs(jack: jack, defaultOutput: nil, defaultInput: input, defaultSysout: nil,
-                        available: Set(layout88.map { $0.uid }), local: local)
+            RouteInputs(jack: jack, defaultInput: input,
+                        available: Set(layout88.map { $0.uid }), roles: roles)
         }
         for before in [JackState.unplugged, .headphones, .headset] {
             for after in JackState.allCases {
@@ -436,10 +418,10 @@ final class JackStateInputTests: XCTestCase {
                     var tracker = JackChangeTracker()
                     XCTAssertTrue(tracker.notification(before))
                     let start = beginPending(prev: nil, inputs(before, DMIC), kind: .jack, nowMs: 0)
-                    let automatic = start.action.setInput ?? DMIC
+                    let automatic = start.setInput ?? DMIC
                     let echo = observePending(start.session, inputs(before, automatic), nowMs: 100)
                     let slept = observePending(echo.session, inputs(before, selected), nowMs: 200).session
-                    XCTAssertEqual(slept.inp.manual, selected != automatic, context)
+                    XCTAssertEqual(slept.watch.manual, selected != automatic, context)
 
                     // The first read after wake.
                     let changed = tracker.notification(after)
@@ -453,8 +435,8 @@ final class JackStateInputTests: XCTestCase {
                         let target = after == .headset ? MIC : DMIC
                         if target != selected { expected = target }
                     }
-                    XCTAssertEqual(step.action.setInput, expected, context)
-                    if !changed { XCTAssertEqual(step.session.inp, slept.inp, context) }
+                    XCTAssertEqual(step.setInput, expected, context)
+                    if !changed { XCTAssertEqual(step.session.watch, slept.watch, context) }
                 }
             }
         }

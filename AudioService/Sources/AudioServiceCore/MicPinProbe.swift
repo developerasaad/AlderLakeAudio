@@ -1,6 +1,12 @@
 // Copyright (c) 2026 Asaad Khan.
 // All rights reserved.
 
+/// ALC256 combo-jack pins in the supported layout 88 implementation.
+public enum HDANode {
+    public static let headsetMic: UInt32 = 0x19
+    public static let hpOut: UInt32 = 0x21
+}
+
 /// Timing of the jack check. Start values; hardware validation tunes them.
 public enum MicPinTiming {
     /// Delay from the first jack event to the first jack read.
